@@ -18,7 +18,8 @@ export function useAutoNaiveTheme(): AutoNaiveTheme {
   const osThemeRef = useOsTheme()
   const settingsStore = useSettingsStore()
 
-  // 当前是否为深色模式：优先使用设置中的主题模式
+  // 当前是否为深色模式：只跟随主题设置/系统。
+  // 黑胶风格仅作用于首页，由首页自身固定深色，不能把其他页面也强制成深色。
   const isDark = computed(() => {
     const mode = settingsStore.appearance.themeMode
     if (mode === 'dark') return true

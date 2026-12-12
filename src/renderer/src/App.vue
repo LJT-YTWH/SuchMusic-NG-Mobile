@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, computed, watch, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   NConfigProvider,
@@ -12,14 +12,15 @@ import {
   NCode,
   NSpin
 } from 'naive-ui'
-// 引入 highlight.js 提供代码高亮能力
-import hljs from 'highlight.js'
+// 代码高亮仅桌面端调试卡需要，按需加载，避免把 1MB 的 highlight.js 打进移动端首包
 import { themeOverridesRef, setPrimaryColor } from './themes'
 import { isNativeMobile } from './platform'
 import { updateMediaMetadata, updateMediaPlayback } from './platform/mobile/mediaSession'
 import { useSettingsStore } from './stores/settingsStore'
 import { usePlayerStore } from './stores/playerStore'
 import { useAutoNaiveTheme } from './themes/autoNaiveTheme'
+import { installUiSkin } from './ui/useUiSkin'
+import AppDialogHost from './ui/dialog/AppDialogHost.vue'
 import {
   runSnowdropTransformTest,
   runSnowdropTransformFromFile,
@@ -37,9 +38,19 @@ if (settingsStore.appearance.customThemeColor) {
 }
 
 const { theme } = useAutoNaiveTheme()
+// 安装多皮肤系统：把 UI 风格 / 强调色 / 性能模式 / 电视模式同步到 <html data-*>
+installUiSkin()
 
 const route = useRoute()
 const isDesktopLyric = computed(() => route.name === 'desktop-lyric')
+
+// 代码高亮仅桌面端“落雪插件调试”卡片使用；移动端不加载 highlight.js（约 1MB）
+const hljs = shallowRef<any>(null)
+if (!isNativeMobile) {
+  void import('highlight.js').then((mod) => {
+    hljs.value = mod.default
+  })
+}
 
 const playerStore = usePlayerStore()
 
@@ -301,6 +312,7 @@ onMounted(async () => {
     <n-message-provider>
       <n-dialog-provider>
         <router-view />
+        <AppDialogHost v-if="isNativeMobile" />
         <div class="snowdrop-test-panel">
           <n-card size="small" title="落雪音源插件调试">
             <div class="snowdrop-test-header">

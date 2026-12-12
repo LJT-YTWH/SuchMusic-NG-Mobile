@@ -12,10 +12,19 @@ export async function initImmersiveStatusBar(): Promise<void> {
 
 // 根据主题同步状态栏图标颜色（深色背景用浅色图标）
 export async function syncStatusBarStyle(isDark: boolean): Promise<void> {
+  // 先让 Capacitor 插件落到原生，再用 SuchTheme 直连 WindowInsetsController 收尾：
+  // Android 15 edge-to-edge 下插件偶发把图标重置成浅色，桥接最后执行才能盖住它。
   try {
     await StatusBar.setStyle({ style: isDark ? Style.Light : Style.Dark })
   } catch {
     // 忽略
+  }
+  try {
+    ;(window as unknown as { SuchTheme?: { setDark?: (d: boolean) => void } }).SuchTheme?.setDark?.(
+      isDark
+    )
+  } catch {
+    /* ignore */
   }
 }
 
@@ -26,6 +35,10 @@ export function watchThemeForStatusBar(): void {
     void syncStatusBarStyle(theme === 'dark')
   }
   apply()
+  // setOverlaysWebView / 插件初始化是异步的，可能在首帧后再次改写图标颜色；
+  // 补两次延迟同步，保证浅色主题启动时不会出现“白底白字”。
+  window.setTimeout(apply, 320)
+  window.setTimeout(apply, 1100)
   const observer = new MutationObserver(apply)
   observer.observe(document.documentElement, {
     attributes: true,

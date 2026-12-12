@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
-import { NSpin, NEmpty, NSwitch, useMessage, useDialog } from 'naive-ui'
+import { ref, reactive, computed, watch, onBeforeUnmount, onMounted, nextTick } from 'vue'
+import { NSpin, NEmpty, NSwitch, useMessage } from 'naive-ui'
+import { appDialog } from '../../ui/dialog/service'
 import { Filesystem, Encoding } from '@capacitor/filesystem'
 import { usePlayerStore } from '../../stores/playerStore'
 import { usePlaylistStore, type PlaylistTrack } from '../../stores/playlistStore'
@@ -50,7 +51,6 @@ const player = usePlayerStore()
 const playlistStore = usePlaylistStore()
 const settingsStore = useSettingsStore()
 const message = useMessage()
-const dialog = useDialog()
 const { toggleDesktopLyric } = useDesktopLyric()
 const { toggle: toggleTaskbarLyric } = useTaskbarLyric()
 
@@ -688,7 +688,26 @@ function onTouchEnd(): void {
   }
 }
 
+// 安卓 / 电视返回键：播放页优先关闭；弹层或弹窗打开时交给它们处理
+function onAppBack(event: Event): void {
+  if (!rendered.value) return
+  if (document.querySelector('[data-tv-layer="sheet"], [data-tv-layer="dialog"]')) return
+  event.preventDefault()
+  if (showActions.value) {
+    showActions.value = false
+    return
+  }
+  if (showQueue.value) {
+    showQueue.value = false
+    return
+  }
+  close()
+}
+
+onMounted(() => window.addEventListener('mobile:back', onAppBack))
+
 onBeforeUnmount(() => {
+  window.removeEventListener('mobile:back', onAppBack)
   stopLyricEngine()
   lyricObserver?.disconnect()
   lyricObserver = null
@@ -1039,29 +1058,27 @@ async function saveOnlineLyric(): Promise<void> {
 }
 
 // ---- 清空已保存的在线歌词 ----
-function clearOnlineLyric(): void {
+async function clearOnlineLyric(): Promise<void> {
   showActions.value = false
   lyricSheet.value = ''
   const fp = song.value?.filePath
   if (!fp) return
-  dialog.warning({
+  const ok = await appDialog.confirm('将删除为该歌曲保存的在线歌词 LRC 文件，确定继续吗？', {
     title: '清空在线歌词',
-    content: '将删除为该歌曲保存的在线歌词 LRC 文件，确定继续吗？',
-    positiveText: '清空',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        await Filesystem.deleteFile({ path: lrcPathOf(fp) })
-      } catch {
-        // 文件可能已不存在，视为成功
-      }
-      if (song.value?.filePath === fp) {
-        player.setLyrics('')
-      }
-      hasOnlineLrc.value = false
-      message.success('已清空在线歌词')
-    }
+    confirmText: '清空',
+    danger: true
   })
+  if (!ok) return
+  try {
+    await Filesystem.deleteFile({ path: lrcPathOf(fp) })
+  } catch {
+    // 文件可能已不存在，视为成功
+  }
+  if (song.value?.filePath === fp) {
+    player.setLyrics('')
+  }
+  hasOnlineLrc.value = false
+  message.success('已清空在线歌词')
 }
 
 // ==================== 歌词菜单（歌词 → 在线歌词 / 本地逐字歌词） ====================
@@ -1142,17 +1159,14 @@ const afterPlayLabel = computed(() =>
   settingsStore.karaoke.afterGenPlay === 'continue' ? '接着播放' : '从头播放'
 )
 
-const clearKaraoke = (): void => {
+const clearKaraoke = async (): Promise<void> => {
   lyricSheet.value = ''
-  dialog.warning({
+  const ok = await appDialog.confirm('将删除为该歌曲生成的逐字歌词文件，并恢复为逐行歌词，确定继续吗？', {
     title: '清空逐字歌词',
-    content: '将删除为该歌曲生成的逐字歌词文件，并恢复为逐行歌词，确定继续吗？',
-    positiveText: '清空',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      await clearCurrentKaraoke()
-    }
+    confirmText: '清空',
+    danger: true
   })
+  if (ok) await clearCurrentKaraoke()
 }
 
 // ==================== AI 歌词翻译 ====================
@@ -1213,25 +1227,14 @@ async function startAiTranslate(): Promise<void> {
     if (player.currentSong?.id === cur.id) {
       if (result.hasKaraoke) {
         // 已有逐字歌词：询问是否用包含译文的逐行歌词重新生成
-        const shouldRegenerate = await new Promise<boolean>((resolve) => {
-          let done = false
-          const finish = (v: boolean): void => {
-            if (done) return
-            done = true
-            resolve(v)
-          }
-          dialog.info({
+        const shouldRegenerate = await appDialog.confirm(
+          '当前歌曲已有逐字歌词。是否使用包含 AI 翻译的逐行歌词重新生成逐字歌词？生成约需 30~90 秒。',
+          {
             title: '重新生成逐字歌词',
-            content:
-              '当前歌曲已有逐字歌词。是否使用包含 AI 翻译的逐行歌词重新生成逐字歌词？生成约需 30~90 秒。',
-            positiveText: '重新生成',
-            negativeText: '保留现有',
-            onPositiveClick: () => finish(true),
-            onNegativeClick: () => finish(false),
-            onClose: () => finish(false),
-            onMaskClick: () => finish(false)
-          })
-        })
+            confirmText: '重新生成',
+            cancelText: '保留现有'
+          }
+        )
 
         // 询问期间可能已切歌
         if (player.currentSong?.id === cur.id) {
@@ -1316,6 +1319,7 @@ watch(
       v-if="rendered"
       :key="pageKey"
       class="player-page"
+      data-tv-layer="player"
       :class="{ closing, 'is-open': pageOpened, dragging: gestureAxis === 'v' }"
       :style="[pageStyle, pageVars]"
       @touchstart.passive="onTouchStart"
@@ -1402,7 +1406,7 @@ watch(
           <button class="ctrl-btn" @click="player.playPrev()">
             <i class="mgc_skip_previous_fill"></i>
           </button>
-          <button class="ctrl-btn play" @click="togglePlay">
+          <button class="ctrl-btn play" data-tv-initial="true" aria-label="播放或暂停" @click="togglePlay">
             <i
               :class="player.isLoading ? 'mgc_refresh_2_line mp-spin' : player.isPlaying ? 'mgc_pause_fill' : 'mgc_play_fill'"
             ></i>
@@ -1852,7 +1856,7 @@ watch(
 
       <!-- 横屏「更多」功能面板：独立居中弹窗（不复用底部弹层），宫格式完整功能菜单 -->
       <div v-if="showActions && isLandscape" class="ls-more-mask" @click="showActions = false"></div>
-      <div v-if="showActions && isLandscape" class="ls-more-dialog">
+      <div v-if="showActions && isLandscape" class="ls-more-dialog" data-tv-layer="player-actions">
         <div class="ls-more-head">
           <span class="ls-more-title">更多功能</span>
           <button class="ls-more-close" @click="showActions = false">
@@ -1860,7 +1864,7 @@ watch(
           </button>
         </div>
         <div class="ls-more-grid">
-          <button class="ls-more-item" @click="doToggleMode">
+          <button class="ls-more-item" data-tv-initial="true" @click="doToggleMode">
             <span class="ls-more-icon"><i :class="modeIcon"></i></span>
             <span class="ls-more-label">{{ modeLabel }}</span>
           </button>

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { NSwitch, NSlider, useMessage, useDialog } from 'naive-ui'
+import { NSwitch, NSlider, useMessage } from 'naive-ui'
+import { appDialog } from '../../../../ui/dialog/service'
 import { useSettingsStore } from '../../../../stores/settingsStore'
 
 // 播放页界面设置：歌词排版/颜色 + 歌名・歌手字号 + 恢复默认
 const settingsStore = useSettingsStore()
 const message = useMessage()
-const dialog = useDialog()
 
 const ld = settingsStore.lyricDisplay
 
@@ -26,17 +26,14 @@ const subColor = colorProxy('subColor', '#999999')
 
 // ==================== 恢复默认 ====================
 
-function restoreDefaults(): void {
-  dialog.warning({
+async function restoreDefaults(): Promise<void> {
+  const ok = await appDialog.confirm('确定将播放页界面设置的全部设置恢复为默认吗？', {
     title: '恢复默认',
-    content: '确定将播放页界面设置的全部设置恢复为默认吗？',
-    positiveText: '恢复默认',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      settingsStore.resetLyricDisplay()
-      message.success('已恢复默认设置')
-    }
+    confirmText: '恢复默认'
   })
+  if (!ok) return
+  settingsStore.resetLyricDisplay()
+  message.success('已恢复默认设置')
 }
 </script>
 

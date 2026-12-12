@@ -104,22 +104,6 @@ function stripFileScheme(path: string): string {
 /** 支持写入标签的音频格式（与 writeLocalMeta 保持一致） */
 const TAGGABLE_EXTS = new Set(['.mp3', '.flac', '.wav'])
 
-/** 简单校验文件头，避免把扩展名与实际内容不符的文件写坏 */
-function looksLikeAudio(bytes: Uint8Array, ext: string): boolean {
-  if (bytes.length < 4) return false
-  if (ext === '.mp3') {
-    const id3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33
-    return id3 || bytes[0] === 0xff
-  }
-  if (ext === '.flac') {
-    return bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43
-  }
-  if (ext === '.wav') {
-    return bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
-  }
-  return false
-}
-
 /** 解析封面：data URL / 网络地址 / 本地文件 */
 async function resolveCoverImage(
   cover?: string

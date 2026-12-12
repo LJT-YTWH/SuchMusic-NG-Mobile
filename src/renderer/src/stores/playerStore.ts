@@ -12,6 +12,12 @@ export interface PlayerSong {
   lyrics?: string
    source?: string // 音源平台标识（如 netease、本地等）
    sourceSongId?: string | number // 在对应平台上的原始歌曲 ID
+   /** v2 插件音源：插件 ID / 音源 key / 原始候选（用于解析播放地址与歌词） */
+   pluginId?: string
+   pluginSourceKey?: string
+   pluginRef?: Record<string, unknown>
+  /** 搜索结果中同曲的网易云 id，第三方源失效时可秒切，无需再搜一次 */
+  neteaseFallbackId?: number
 }
 
 export interface PlayRecord {

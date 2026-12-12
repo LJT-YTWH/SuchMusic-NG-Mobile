@@ -1,188 +1,318 @@
 <script setup lang="ts">
-import { computed, ref, h, onMounted, onBeforeUnmount } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NEmpty, NSpin, useMessage, useDialog } from 'naive-ui'
+import { NEmpty, NSpin, useMessage } from 'naive-ui'
+import { Capacitor } from '@capacitor/core'
+import { Clipboard } from '@capacitor/clipboard'
 import { usePlaylistStore } from '../../stores/playlistStore'
 import {
-  fetchQrKey,
-  fetchQrImage,
   checkQrStatus,
-  fetchLoginProfile,
-  logoutNetease,
-  saveLoginCookie,
-  getLoginCookie,
-  type NeteaseProfile
-} from '../../apis/netease/login/qrcode'
+  completeQrLogin,
+  fetchQrImage,
+  fetchQrKey,
+  fetchUserPlaylists,
+  getAccounts,
+  getActiveAccount,
+  migrateLegacyAccount,
+  refreshActiveAccount,
+  removeAccount,
+  switchAccount,
+  type NeteaseAccount
+} from '../../apis/netease'
+import { fetchPlaylistTracks } from '../../apis/netease/playlist/detail'
+import type { WyPlaylistSummary, WySong } from '../../apis/netease/service'
+import { mapNeteaseTrack } from '../helpers'
 import MobileCover from '../components/MobileCover.vue'
+import MarqueeText from '../components/MarqueeText.vue'
 import MobileCoverFlow, { type CoverFlowItem } from '../components/MobileCoverFlow.vue'
 import LayoutModeToggle from '../components/LayoutModeToggle.vue'
 import { useLibraryLayout } from '../composables/useLibraryLayout'
+import AppSheet from '../../ui/dialog/AppSheet.vue'
+import { appDialog } from '../../ui/dialog/service'
+import AppIcon from '../../ui/AppIcon.vue'
 
+/**
+ * 「我的」页（1.6.0 重做）
+ * - 网易云：多账号、扫码登录、账号切换、Cookie 查看、歌单一键导入本地
+ * - 自建歌单：新建 / 删除 / 打开；横屏保留 Cover Flow
+ * - 所有确认类操作统一走 AppDialog，不再使用 naive-ui Dialog
+ */
 const router = useRouter()
 const playlistStore = usePlaylistStore()
 const message = useMessage()
-const dialog = useDialog()
 
-const showCreate = ref(false)
-const newName = ref('')
+const accounts = ref<NeteaseAccount[]>([])
+const activeAccount = ref<NeteaseAccount | null>(null)
+const playlistsLoading = ref(false)
+const neteasePlaylists = ref<WyPlaylistSummary[]>([])
+const importingId = ref<number | null>(null)
 
-// ==================== 网易云登录状态 ====================
-const profile = ref<NeteaseProfile | null>(null)
-const showLogin = ref(false)
+// ==================== 扫码登录 ====================
+type QrState = 'loading' | 'waiting' | 'scanned' | 'success' | 'error'
+const loginSheet = ref(false)
 const qrImg = ref('')
-const qrScanned = ref(false)
-const qrStatusText = ref('正在获取二维码...')
-let qrTimer: ReturnType<typeof setInterval> | null = null
+const qrState = ref<QrState>('loading')
+const qrText = ref('正在获取二维码…')
+const qrError = ref('')
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollBusy = false
+let qrKey = ''
 
-onMounted(() => {
-  playlistStore.loadFromStorage()
-  // 已有登录凭据时恢复登录状态
-  if (getLoginCookie()) {
-    fetchLoginProfile()
-      .then((p) => {
-        profile.value = p
-        if (!p) message.warning('网易云登录已失效，请重新扫码')
-      })
-      .catch(() => {})
+const accountsSheet = ref(false)
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
   }
-})
-
-onBeforeUnmount(stopQrPolling)
-
-function stopQrPolling(): void {
-  if (qrTimer !== null) {
-    clearInterval(qrTimer)
-    qrTimer = null
-  }
-}
-
-async function openLogin(): Promise<void> {
-  if (profile.value) {
-    message.info(`已登录：${profile.value.nickname}`)
-    return
-  }
-  showLogin.value = true
-  await startQr()
+  pollBusy = false
 }
 
 async function startQr(): Promise<void> {
-  stopQrPolling()
+  stopPolling()
   qrImg.value = ''
-  qrScanned.value = false
-  qrStatusText.value = '正在获取二维码...'
+  qrError.value = ''
+  qrState.value = 'loading'
+  qrText.value = '正在获取二维码…'
   try {
-    const key = await fetchQrKey()
-    qrImg.value = await fetchQrImage(key)
-    qrStatusText.value = '请使用网易云音乐 App 扫码'
-    qrTimer = setInterval(() => void pollQr(key), 2000)
+    qrKey = await fetchQrKey()
+    qrImg.value = await fetchQrImage(qrKey)
+    qrState.value = 'waiting'
+    qrText.value = '打开网易云音乐 App，扫一扫确认登录'
+    pollTimer = setInterval(() => void pollQr(), 2000)
   } catch (e) {
-    qrStatusText.value = e instanceof Error ? e.message : '获取二维码失败，请稍后重试'
+    qrState.value = 'error'
+    qrError.value = e instanceof Error ? e.message : '获取二维码失败'
+    qrText.value = '二维码获取失败，请重试'
   }
 }
 
-async function pollQr(key: string): Promise<void> {
+async function pollQr(): Promise<void> {
+  if (pollBusy || !qrKey) return
+  pollBusy = true
   try {
-    const st = await checkQrStatus(key)
+    const st = await checkQrStatus(qrKey)
     switch (st.code) {
       case 800:
-        qrStatusText.value = '二维码已过期，正在刷新...'
+        qrText.value = '二维码已过期，正在刷新…'
         await startQr()
         break
       case 801:
-        qrScanned.value = false
-        qrStatusText.value = '等待扫码'
+        qrState.value = 'waiting'
+        qrText.value = '等待扫码'
         break
       case 802:
-        qrScanned.value = true
-        qrStatusText.value = '已扫码，请在手机上确认登录'
+        qrState.value = 'scanned'
+        qrText.value = '已扫码，请在手机上确认登录'
         break
       case 803: {
-        stopQrPolling()
-        const cookie = st.cookie || ''
-        if (cookie) saveLoginCookie(cookie)
-        qrStatusText.value = '登录成功'
-        try {
-          profile.value = await fetchLoginProfile()
-        } catch {
-          // 资料获取失败不阻断登录
+        stopPolling()
+        qrState.value = 'success'
+        qrText.value = '登录成功，正在同步资料…'
+        if (!st.cookie) {
+          qrState.value = 'error'
+          qrError.value = '登录凭据为空，请重新扫码'
+          break
         }
-        message.success(`欢迎，${st.nickname || profile.value?.nickname || '网易云用户'}`)
-        showLogin.value = false
+        try {
+          const account = await completeQrLogin(st.cookie, {
+            nickname: st.nickname,
+            avatarUrl: st.avatarUrl
+          })
+          activeAccount.value = account
+          await reloadAccounts()
+          await loadNeteasePlaylists()
+          qrText.value = `欢迎回来，${account.nickname}`
+          message.success(`已登录：${account.nickname}`)
+          window.setTimeout(() => {
+            loginSheet.value = false
+          }, 700)
+        } catch (e) {
+          qrState.value = 'error'
+          qrError.value = e instanceof Error ? e.message : '登录状态校验失败'
+          qrText.value = '登录失败，请重试'
+        }
         break
       }
+      case 800:
+        break
       default:
         break
     }
   } catch {
-    // 轮询网络抖动忽略，等待下一次
+    // 网关抖动：保持当前状态，下一轮继续
+  } finally {
+    pollBusy = false
   }
 }
 
-function closeLogin(): void {
-  stopQrPolling()
-  showLogin.value = false
+async function openLogin(): Promise<void> {
+  loginSheet.value = true
+  await startQr()
+}
+
+function onLoginSheetChange(show: boolean): void {
+  loginSheet.value = show
+  if (!show) stopPolling()
+}
+
+// ==================== 账号 ====================
+
+async function reloadAccounts(): Promise<void> {
+  accounts.value = getAccounts()
+  activeAccount.value = getActiveAccount()
+}
+
+async function loadNeteasePlaylists(): Promise<void> {
+  const uid = activeAccount.value?.userId
+  if (!uid) {
+    neteasePlaylists.value = []
+    return
+  }
+  playlistsLoading.value = true
+  try {
+    const list = await fetchUserPlaylists(uid)
+    neteasePlaylists.value = list.filter((p) => p.id !== 0).slice(0, 12)
+  } finally {
+    playlistsLoading.value = false
+  }
+}
+
+async function onSwitchAccount(account: NeteaseAccount): Promise<void> {
+  if (account.userId === activeAccount.value?.userId) {
+    accountsSheet.value = false
+    return
+  }
+  const ok = switchAccount(account.userId)
+  if (!ok) {
+    message.error('切换失败，账号不存在')
+    return
+  }
+  await reloadAccounts()
+  await loadNeteasePlaylists()
+  accountsSheet.value = false
+  message.success(`已切换到 ${account.nickname}`)
+}
+
+async function onAddAccount(): Promise<void> {
+  accountsSheet.value = false
+  window.setTimeout(() => void openLogin(), 220)
+}
+
+async function onLogout(): Promise<void> {
+  const account = activeAccount.value
+  if (!account) return
+  const ok = await appDialog.confirm(
+    `退出后，${account.nickname} 的登录状态会从本机移除（可随时重新扫码）。`,
+    { title: '退出网易云账号', confirmText: '退出', danger: true }
+  )
+  if (!ok) return
+  await removeAccount(account.userId)
+  await reloadAccounts()
+  neteasePlaylists.value = []
+  accountsSheet.value = false
+  message.success('已退出登录')
+}
+
+async function copyText(text: string): Promise<void> {
+  // Android WebView 里 navigator.clipboard 经常被权限策略拦住，
+  // 原生端优先走 Capacitor Clipboard，Web 端再逐级降级。
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Clipboard.write({ string: text })
+      return
+    } catch {
+      // 插件不可用时继续尝试 Web API / execCommand
+    }
+  }
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return
+    } catch {
+      // 继续降级
+    }
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '-1000px'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  textarea.setSelectionRange(0, textarea.value.length)
+  const ok = document.execCommand('copy')
+  textarea.remove()
+  if (!ok) throw new Error('copy failed')
+}
+
+async function showCookie(): Promise<void> {
+  const cookie = activeAccount.value?.cookie || ''
+  if (!cookie) {
+    message.warning('未找到登录凭据')
+    return
+  }
+  const action = await appDialog.actions({
+    title: '账号凭据',
+    message: 'Cookie 仅保存在本机，用于访问网易云接口。请不要分享给他人。',
+    actions: [
+      { key: 'copy', label: '复制 Cookie', icon: 'copy' },
+      { key: 'close', label: '关闭', icon: 'close' }
+    ]
+  })
+  if (action === 'copy') {
+    try {
+      await copyText(cookie)
+      message.success('Cookie 已复制')
+    } catch {
+      message.error('复制失败，请重试')
+    }
+  }
 }
 
 function onUserCardClick(): void {
-  if (profile.value) {
-    showCookie()
+  if (activeAccount.value) {
+    accountsSheet.value = true
   } else {
     void openLogin()
   }
 }
 
-// 登录后点击用户卡片：弹窗展示个人网易云 Cookie
-function showCookie(): void {
-  const cookie = getLoginCookie()
-  if (!cookie) {
-    message.warning('未找到登录 Cookie，请重新扫码登录')
-    return
-  }
-  dialog.info({
-    title: '我的网易云 Cookie',
-    content: () =>
-      h(
-        'div',
-        {
-          style:
-            'word-break: break-all; max-height: 40vh; overflow-y: auto; font-size: 12px; line-height: 1.6; user-select: all; -webkit-user-select: all;'
-        },
-        cookie
-      ),
-    positiveText: '复制',
-    negativeText: '关闭',
-    onPositiveClick: () => {
-      navigator.clipboard
-        .writeText(cookie)
-        .then(() => message.success('Cookie 已复制'))
-        .catch(() => message.error('复制失败，请长按文本手动复制'))
-    }
-  })
-}
+// ==================== 网易云歌单导入 ====================
 
-function onLogout(): void {
-  dialog.warning({
-    title: '退出登录',
-    content: '确定退出网易云音乐账号吗？',
-    positiveText: '退出',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      await logoutNetease()
-      profile.value = null
-      message.success('已退出登录')
-    }
-  })
-}
-
-// ==================== 歌单 ====================
-
-function create(): void {
-  const name = newName.value.trim()
-  if (!name) return
+async function importNeteasePlaylist(item: WyPlaylistSummary): Promise<void> {
+  if (importingId.value) return
+  importingId.value = item.id
   try {
-    const pl = playlistStore.createPlaylistFromTracks(name, [])
-    showCreate.value = false
-    newName.value = ''
+    const tracks = await fetchPlaylistTracks<WySong>(item.id, 500)
+    if (!tracks.length) {
+      message.warning('这个歌单没有可导入的歌曲')
+      return
+    }
+    const mapped = tracks.map((t) => mapNeteaseTrack(t))
+    const name = `网易云 · ${item.name}`
+    const created = playlistStore.createPlaylistFromTracks(name, mapped, item.cover)
+    message.success(`已导入 ${mapped.length} 首到「${created.name}」`)
+    router.push(`/playlist/${created.id}`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '导入失败')
+  } finally {
+    importingId.value = null
+  }
+}
+
+// ==================== 自建歌单 ====================
+
+async function create(): Promise<void> {
+  const name = await appDialog.prompt('给新歌单起个名字', {
+    title: '新建歌单',
+    placeholder: '例如：通勤路上',
+    confirmText: '创建'
+  })
+  if (!name || !name.trim()) return
+  try {
+    const pl = playlistStore.createPlaylistFromTracks(name.trim(), [])
     message.success('歌单已创建')
     router.push(`/playlist/${pl.id}`)
   } catch (e) {
@@ -190,17 +320,39 @@ function create(): void {
   }
 }
 
-function remove(id: string, name: string): void {
-  dialog.warning({
-    title: '删除歌单',
-    content: `确定删除歌单「${name}」吗？`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      playlistStore.removePlaylist(id)
-      message.success('已删除')
-    }
+async function rename(id: string, name: string): Promise<void> {
+  const current = playlistStore.playlists.find((item) => item.id === id)
+  if (!current) return
+  const next = await appDialog.prompt('输入新的歌单名称', {
+    title: '重命名歌单',
+    defaultValue: name,
+    placeholder: '歌单名称',
+    confirmText: '保存'
   })
+  if (next === null) return
+  const trimmed = next.trim()
+  if (!trimmed) {
+    message.warning('歌单名称不能为空')
+    return
+  }
+  if (trimmed === name) return
+  try {
+    playlistStore.updatePlaylist({ ...current, name: trimmed })
+    message.success('歌单已重命名')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '重命名失败')
+  }
+}
+
+async function remove(id: string, name: string): Promise<void> {
+  const ok = await appDialog.confirm(`删除后无法恢复，歌单「${name}」中的歌曲不会从本地文件删除。`, {
+    title: '删除歌单',
+    confirmText: '删除',
+    danger: true
+  })
+  if (!ok) return
+  playlistStore.removePlaylist(id)
+  message.success('已删除')
 }
 
 const coverOf = (pl: { cover?: string; tracks: { cover?: string }[] }): string => {
@@ -208,7 +360,6 @@ const coverOf = (pl: { cover?: string; tracks: { cover?: string }[] }): string =
 }
 
 // ==================== 横屏 Cover Flow ====================
-
 const { useCoverFlowNow } = useLibraryLayout()
 
 const flowItems = computed<CoverFlowItem[]>(() =>
@@ -226,6 +377,35 @@ const flowActive = computed(() => useCoverFlowNow.value && flowItems.value.lengt
 const onFlowSelect = (item: CoverFlowItem): void => {
   router.push(`/playlist/${item.id}`)
 }
+
+// ==================== 生命周期 ====================
+
+async function bootstrap(): Promise<void> {
+  playlistStore.loadFromStorage()
+  await migrateLegacyAccount()
+  await reloadAccounts()
+  if (activeAccount.value) {
+    const refreshed = await refreshActiveAccount()
+    if (refreshed) activeAccount.value = refreshed
+    await reloadAccounts()
+    await loadNeteasePlaylists()
+  }
+}
+
+function onAccountChanged(): void {
+  void reloadAccounts()
+  void loadNeteasePlaylists()
+}
+
+onMounted(() => {
+  void bootstrap()
+  window.addEventListener('netease:account-changed', onAccountChanged)
+})
+
+onBeforeUnmount(() => {
+  stopPolling()
+  window.removeEventListener('netease:account-changed', onAccountChanged)
+})
 </script>
 
 <template>
@@ -233,23 +413,19 @@ const onFlowSelect = (item: CoverFlowItem): void => {
     <div class="mp-header mp-rise">
       <div>
         <div class="mp-title">我的</div>
-        <div class="mp-sub">收藏与自建歌单</div>
+        <div class="mp-sub">网易云账号 · 收藏与自建歌单</div>
       </div>
       <div class="header-side">
         <LayoutModeToggle />
-        <button class="mp-btn-icon" aria-label="网易云登录" @click="openLogin">
-          <i class="mgc_qrcode_line"></i>
+        <button class="mp-btn-icon" aria-label="网易云登录" @click="activeAccount ? (accountsSheet = true) : openLogin()">
+          <AppIcon name="qrcode" :size="20" />
         </button>
-        <button class="mp-btn-icon settings-btn" aria-label="设置" @click="router.push('/settings')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3.2" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.24.6.83 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
+        <button class="mp-btn-icon" aria-label="设置" @click="router.push('/settings')">
+          <AppIcon name="settings" :size="20" />
         </button>
       </div>
     </div>
 
-    <!-- 横屏 Cover Flow：3D 封面流逛我的歌单 -->
     <MobileCoverFlow
       v-if="flowActive"
       :items="flowItems"
@@ -260,28 +436,86 @@ const onFlowSelect = (item: CoverFlowItem): void => {
 
     <div v-else class="mp-scroll">
       <!-- 用户卡片 -->
-      <div class="user-card mp-rise mp-press" style="--mp-rise-delay: 0.05s" @click="onUserCardClick">
+      <div
+        class="user-card mp-rise mp-press"
+        :class="{ 'is-login': !!activeAccount }"
+        style="--mp-rise-delay: 0.05s"
+        @click="onUserCardClick"
+      >
         <div class="user-avatar">
-          <img v-if="profile?.avatarUrl" :src="profile.avatarUrl" alt="" />
-          <i v-else class="mgc_user_3_line"></i>
+          <img v-if="activeAccount?.avatarUrl" :src="activeAccount.avatarUrl" alt="" />
+          <AppIcon v-else name="user" :size="25" />
         </div>
         <div class="user-main">
-          <div class="user-name">{{ profile ? profile.nickname : '未登录' }}</div>
-          <div class="user-sub">{{ profile ? '网易云音乐 · 已连接' : '登录后点击即可查看个人网易云Cookie' }}</div>
+          <div class="user-name">
+            <MarqueeText
+              class="user-name-text"
+              :text="activeAccount ? activeAccount.nickname : '未登录网易云'"
+            />
+            <span v-if="activeAccount && activeAccount.vipType > 0" class="vip-badge">
+              <AppIcon name="crown" :size="11" />VIP
+            </span>
+            <span v-if="activeAccount && activeAccount.level > 0" class="level-badge">Lv.{{ activeAccount.level }}</span>
+          </div>
+          <div class="user-sub">
+            <template v-if="activeAccount">
+              已连接 · {{ accounts.length > 1 ? `${accounts.length} 个账号` : '点击管理账号' }}
+            </template>
+            <template v-else>扫码登录后同步歌单、每日推荐与播放地址</template>
+          </div>
         </div>
-        <span v-if="!profile" class="user-action">扫码登录</span>
-        <span v-else class="user-action logout" @click.stop="onLogout">退出</span>
-      </div>
-
-      <!-- 我的歌单 -->
-      <div class="mp-section mp-rise" style="--mp-rise-delay: 0.1s">
-        <span class="mp-section-title">我的歌单</span>
-        <span class="mp-section-more" @click="showCreate = true">
-          <i class="mgc_add_line"></i> 新建
+        <span class="user-action">
+          {{ activeAccount ? '管理' : '扫码登录' }}
+          <AppIcon name="chevron-right" :size="14" />
         </span>
       </div>
 
-      <div class="mp-list mp-rise" style="--mp-rise-delay: 0.14s" v-if="playlistStore.playlists.length">
+      <!-- 网易云歌单 -->
+      <template v-if="activeAccount">
+        <div class="mp-section mp-rise" style="--mp-rise-delay: 0.08s">
+          <span class="mp-section-title">网易云歌单</span>
+          <span class="mp-section-more" @click="loadNeteasePlaylists">
+            <AppIcon :name="playlistsLoading ? 'loader' : 'refresh'" :size="14" />
+            刷新
+          </span>
+        </div>
+
+        <div v-if="playlistsLoading" class="inline-loading"><n-spin size="small" /></div>
+        <div v-else-if="neteasePlaylists.length" class="netease-list mp-rise" style="--mp-rise-delay: 0.1s">
+          <div v-for="item in neteasePlaylists" :key="item.id" class="wy-row">
+            <div class="wy-cover" @click="router.push(`/online-playlist/${item.id}`)">
+              <MobileCover :src="item.cover" radius="0" />
+            </div>
+            <div class="wy-main" @click="router.push(`/online-playlist/${item.id}`)">
+              <div class="wy-name">{{ item.name }}</div>
+              <div class="wy-sub">{{ item.trackCount }} 首</div>
+            </div>
+            <button
+              type="button"
+              class="wy-import"
+              :disabled="importingId === item.id"
+              @click="importNeteasePlaylist(item)"
+            >
+              <AppIcon :name="importingId === item.id ? 'loader' : 'download'" :size="15" :spin="importingId === item.id" />
+              导入
+            </button>
+          </div>
+        </div>
+        <div v-else class="wy-empty mp-rise">
+          <AppIcon name="cloud" :size="22" />
+          <span>暂无歌单，或接口暂时不可用</span>
+        </div>
+      </template>
+
+      <!-- 我的歌单 -->
+      <div class="mp-section mp-rise" style="--mp-rise-delay: 0.14s">
+        <span class="mp-section-title">我的歌单</span>
+        <span class="mp-section-more" @click="create">
+          <AppIcon name="plus" :size="15" /> 新建
+        </span>
+      </div>
+
+      <div v-if="playlistStore.playlists.length" class="mp-list mp-rise" style="--mp-rise-delay: 0.16s">
         <div
           v-for="pl in playlistStore.playlists"
           :key="pl.id"
@@ -289,83 +523,150 @@ const onFlowSelect = (item: CoverFlowItem): void => {
           @click="router.push(`/playlist/${pl.id}`)"
         >
           <div class="pl-cover-wrap" :class="{ favorite: pl.id === 'favorite' }">
-            <i v-if="pl.id === 'favorite'" class="mgc_heart_fill fav-icon"></i>
+            <AppIcon v-if="pl.id === 'favorite'" name="heart" :size="25" class="fav-icon" />
             <MobileCover v-else :src="coverOf(pl)" radius="0" />
           </div>
           <div class="pl-main">
             <div class="pl-name">{{ pl.name }}</div>
             <div class="pl-sub">{{ pl.tracks.length }} 首</div>
           </div>
-          <i
+          <button
             v-if="pl.id !== 'favorite'"
-            class="mgc_delete_line pl-del"
+            type="button"
+            class="pl-edit"
+            aria-label="重命名歌单"
+            @click.stop="rename(pl.id, pl.name)"
+          >
+            <AppIcon name="edit" :size="17" />
+          </button>
+          <button
+            v-if="pl.id !== 'favorite'"
+            type="button"
+            class="pl-del"
+            aria-label="删除歌单"
             @click.stop="remove(pl.id, pl.name)"
-          ></i>
-          <i v-else class="mgc_right_line pl-arrow"></i>
+          >
+            <AppIcon name="trash" :size="18" />
+          </button>
+          <AppIcon v-else name="chevron-right" :size="17" class="pl-arrow" />
         </div>
       </div>
 
-      <n-empty v-if="!playlistStore.playlists.length" description="还没有歌单，点击上方新建" style="padding: 60px 0" />
+      <n-empty
+        v-if="!playlistStore.playlists.length"
+        description="还没有歌单，点击上方新建"
+        style="padding: 60px 0"
+      />
       <div class="mp-bottom-space"></div>
     </div>
 
-    <!-- 新建歌单弹层 -->
-    <Teleport to="body">
-      <div v-if="showCreate" class="mp-sheet-mask" @click="showCreate = false"></div>
-      <div v-if="showCreate" class="mp-sheet create-sheet">
-        <div class="sheet-grabber"></div>
-        <div class="sheet-title">新建歌单</div>
-        <div class="create-body">
-          <div class="mp-input">
-            <i class="mgc_music_2_line"></i>
-            <input
-              v-model="newName"
-              placeholder="请输入歌单名称"
-              @keyup.enter="create"
-            />
-          </div>
-          <div class="create-actions">
-            <button class="sheet-btn cancel" @click="showCreate = false">取消</button>
-            <button class="mp-btn-primary confirm" @click="create">创建</button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-
-    <!-- 网易云扫码登录弹窗（屏幕中央） -->
-    <Teleport to="body">
-      <div v-if="showLogin" class="login-mask" @click="closeLogin"></div>
-      <div v-if="showLogin" class="login-modal">
-        <div class="login-title">网易云扫码登录</div>
-        <i class="mgc_close_line login-close" @click="closeLogin"></i>
-        <div class="qr-wrap">
+    <!-- 扫码登录 -->
+    <AppSheet
+      :show="loginSheet"
+      title="网易云扫码登录"
+      subtitle="登录后可播放会员曲目、同步歌单与每日推荐"
+      max-height="92dvh"
+      @update:show="onLoginSheetChange"
+    >
+      <div class="login-sheet">
+        <div class="qr-frame" :class="qrState">
           <img v-if="qrImg" :src="qrImg" class="qr-img" alt="登录二维码" />
           <n-spin v-else size="medium" />
-          <div v-if="qrScanned" class="qr-overlay">
-            <i class="mgc_check_fill"></i>
+          <div v-if="qrState === 'scanned'" class="qr-overlay">
+            <span class="qr-overlay-icon"><AppIcon name="check" :size="34" :stroke="2.4" /></span>
+            <span>已扫码，请在手机确认</span>
           </div>
+          <div v-if="qrState === 'success'" class="qr-overlay success">
+            <span class="qr-overlay-icon"><AppIcon name="check" :size="34" :stroke="2.4" /></span>
+            <span>登录成功</span>
+          </div>
+          <button v-if="qrState === 'error'" type="button" class="qr-retry" @click="startQr">
+            <AppIcon name="refresh" :size="18" />
+            重新获取
+          </button>
         </div>
-        <div class="login-status">{{ qrStatusText }}</div>
-        <div class="login-tip">打开网易云音乐 App「扫一扫」确认登录</div>
+
+        <div class="login-status" :class="qrState">{{ qrText }}</div>
+        <div v-if="qrError" class="login-error">{{ qrError }}</div>
+
+        <ol class="login-steps">
+          <li>打开手机上的「网易云音乐」App</li>
+          <li>点右上角「扫一扫」，扫描上方二维码</li>
+          <li>在手机上确认登录，本页会自动完成</li>
+        </ol>
+
+        <button type="button" class="login-refresh" @click="startQr">
+          <AppIcon name="refresh" :size="16" />
+          刷新二维码
+        </button>
       </div>
-    </Teleport>
+    </AppSheet>
+
+    <!-- 账号管理 -->
+    <AppSheet v-model:show="accountsSheet" title="网易云账号" subtitle="扫码登录的账号都保存在本机">
+      <div class="account-sheet">
+        <button
+          v-for="account in accounts"
+          :key="account.userId"
+          type="button"
+          class="account-row"
+          :class="{ active: account.userId === activeAccount?.userId }"
+          @click="onSwitchAccount(account)"
+        >
+          <span class="account-avatar">
+            <img v-if="account.avatarUrl" :src="account.avatarUrl" alt="" />
+            <AppIcon v-else name="user" :size="20" />
+          </span>
+          <span class="account-main">
+            <span class="account-name">
+              {{ account.nickname }}
+              <span v-if="account.vipType > 0" class="vip-badge"><AppIcon name="crown" :size="10" />VIP</span>
+            </span>
+            <span class="account-sub">Lv.{{ account.level || 1 }} · UID {{ account.userId }}</span>
+          </span>
+          <span v-if="account.userId === activeAccount?.userId" class="account-check">
+            <AppIcon name="check" :size="17" :stroke="2.4" />
+          </span>
+          <span v-else class="account-switch">切换</span>
+        </button>
+
+        <div class="account-actions">
+          <button type="button" class="acc-action" @click="onAddAccount">
+            <AppIcon name="plus" :size="18" />
+            添加账号
+          </button>
+          <button type="button" class="acc-action" @click="showCookie">
+            <AppIcon name="copy" :size="18" />
+            查看凭据
+          </button>
+          <button type="button" class="acc-action danger" @click="onLogout">
+            <AppIcon name="logout" :size="18" />
+            退出当前账号
+          </button>
+        </div>
+      </div>
+    </AppSheet>
   </div>
 </template>
 
 <style scoped>
-/* Cover Flow 使用透明背景，直接沿用页面主题色（不再铺深色舞台） */
-
 /* ==================== 用户卡片 ==================== */
 .user-card {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   margin: 8px 16px 4px;
   padding: 16px;
   background: var(--mp-bg-elevated);
   border-radius: var(--mp-r-lg, 28px);
   box-shadow: var(--mp-shadow-sm);
   transition: transform 0.15s cubic-bezier(0.32, 0.72, 0.35, 1);
+}
+
+.user-card.is-login {
+  background:
+    radial-gradient(100% 160% at 100% 0%, color-mix(in srgb, var(--mp-primary) 14%, transparent) 0%, transparent 60%),
+    var(--mp-bg-elevated);
 }
 
 .user-avatar {
@@ -378,7 +679,6 @@ const onFlowSelect = (item: CoverFlowItem): void => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
   flex-shrink: 0;
 }
 
@@ -394,12 +694,60 @@ const onFlowSelect = (item: CoverFlowItem): void => {
 }
 
 .user-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   font-size: 16px;
   font-weight: 700;
   color: var(--mp-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* 昵称单独占一个可收缩区域：超长时跑马灯滚动，等级/VIP 徽章固定可见 */
+.user-name-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.2;
+}
+
+.user-name-text :deep(.mq-text) {
+  padding-right: 10px;
+}
+
+/* 滚动时两侧轻微淡出，避免文字被硬切 */
+.user-name-text.mq.is-scrolling {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 7px, #000 calc(100% - 9px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 7px, #000 calc(100% - 9px), transparent 100%);
+}
+
+.vip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #f5c451, #e8a020);
+  color: #4a2c00;
+  font-size: 9px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.level-badge {
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--mp-fill);
+  color: var(--mp-text-2);
+  font-size: 9px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
 .user-sub {
@@ -410,7 +758,10 @@ const onFlowSelect = (item: CoverFlowItem): void => {
 
 .user-action {
   flex-shrink: 0;
-  padding: 7px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 7px 12px 7px 14px;
   border-radius: var(--mp-r-pill);
   background: var(--mp-primary);
   color: #fff;
@@ -418,12 +769,93 @@ const onFlowSelect = (item: CoverFlowItem): void => {
   font-weight: 600;
 }
 
-.user-action.logout {
-  background: var(--mp-fill);
-  color: var(--mp-text-2);
+/* ==================== 网易云歌单 ==================== */
+.inline-loading {
+  display: flex;
+  justify-content: center;
+  padding: 20px;
 }
 
-/* ==================== 歌单列表 ==================== */
+.netease-list {
+  margin: 0 16px;
+  background: var(--mp-bg-elevated);
+  border-radius: var(--mp-r-lg);
+  box-shadow: var(--mp-shadow-sm);
+  overflow: hidden;
+}
+
+.wy-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 0.5px solid var(--mp-separator);
+}
+
+.wy-row:last-child {
+  border-bottom: 0;
+}
+
+.wy-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--mp-bg-secondary);
+}
+
+.wy-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.wy-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wy-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--mp-text-3);
+}
+
+.wy-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--mp-primary-soft);
+  color: var(--mp-primary);
+  font-size: 11.5px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.wy-import:disabled {
+  opacity: 0.6;
+}
+
+.wy-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px;
+  padding: 16px;
+  border-radius: var(--mp-r-lg);
+  background: var(--mp-bg-elevated);
+  color: var(--mp-text-3);
+  font-size: 12px;
+}
+
+/* ==================== 我的歌单 ==================== */
 .pl-row {
   display: flex;
   align-items: center;
@@ -439,6 +871,14 @@ const onFlowSelect = (item: CoverFlowItem): void => {
 
 .pl-row:active {
   background: var(--mp-fill);
+}
+
+/* 横屏的通用列表会切成双列；歌单行必须横跨整行，否则只有左半边能点 */
+@media (orientation: landscape) {
+  .pl-row {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
 }
 
 .pl-cover-wrap {
@@ -460,7 +900,6 @@ const onFlowSelect = (item: CoverFlowItem): void => {
 
 .fav-icon {
   color: #fff;
-  font-size: 26px;
 }
 
 .pl-main {
@@ -469,198 +908,274 @@ const onFlowSelect = (item: CoverFlowItem): void => {
 }
 
 .pl-name {
-  font-size: var(--mp-font-body);
-  font-weight: 500;
-  color: var(--mp-text);
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .pl-sub {
-  font-size: 12px;
-  color: var(--mp-text-2);
   margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--mp-text-3);
 }
 
+.pl-edit,
 .pl-del {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
   color: var(--mp-text-3);
-  font-size: 18px;
-  padding: 8px;
-  transition: transform 0.15s cubic-bezier(0.32, 0.72, 0.35, 1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pl-edit:active {
+  background: var(--mp-fill);
+  color: var(--mp-primary);
 }
 
 .pl-del:active {
-  transform: scale(0.85);
+  background: color-mix(in srgb, var(--mp-danger) 12%, transparent);
+  color: var(--mp-danger);
 }
 
 .pl-arrow {
   color: var(--mp-text-3);
-  font-size: 15px;
+  flex-shrink: 0;
 }
 
-/* ==================== 新建歌单弹层 ==================== */
-.create-sheet {
-  max-height: none;
-}
-
-.create-body {
-  padding: 4px 20px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.create-actions {
-  display: flex;
-  gap: 12px;
-}
-
-.sheet-btn.cancel {
-  flex: 1;
-  height: 46px;
-  border: none;
-  border-radius: var(--mp-r-pill);
-  background: var(--mp-fill);
-  color: var(--mp-text);
-  font-size: var(--mp-font-body);
-  font-weight: 600;
-  transition:
-    transform 0.15s cubic-bezier(0.32, 0.72, 0.35, 1),
-    opacity 0.15s ease;
-}
-
-.sheet-btn.cancel:active {
-  transform: scale(0.96);
-  opacity: 0.85;
-}
-
-.mp-btn-primary.confirm {
-  flex: 1;
-}
-
-.settings-btn svg {
-  width: 21px;
-  height: 21px;
-}
-
-/* ==================== 扫码登录弹窗（屏幕中央） ==================== */
-.login-mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  z-index: 2100;
-  animation: login-fade 0.22s ease;
-}
-
-.login-modal {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 2101;
-  width: min(320px, 84vw);
-  background: var(--mp-bg-elevated);
-  border-radius: var(--mp-r-xl, 32px);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
-  padding: 22px 22px 26px;
+/* ==================== 登录弹层 ==================== */
+.login-sheet {
   display: flex;
   flex-direction: column;
   align-items: center;
-  animation: login-pop 0.28s cubic-bezier(0.32, 0.72, 0.35, 1.1);
+  padding: 4px 22px 18px;
 }
 
-.login-title {
-  font-size: var(--mp-font-headline);
-  font-weight: 700;
-  color: var(--mp-text);
-  margin-bottom: 16px;
-}
-
-.login-close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  font-size: 19px;
-  color: var(--mp-text-3);
-  padding: 6px;
-}
-
-.qr-wrap {
+.qr-frame {
   position: relative;
-  width: 196px;
-  height: 196px;
-  border-radius: var(--mp-r-md);
+  width: min(240px, 64vw);
+  aspect-ratio: 1;
+  border-radius: 24px;
   background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  box-shadow: inset 0 0 0 0.5px var(--mp-separator);
+  box-shadow: 0 16px 36px -24px rgba(0, 0, 0, 0.4);
 }
 
 .qr-img {
-  width: 100%;
-  height: 100%;
+  width: 88%;
+  height: 88%;
   object-fit: contain;
 }
 
 .qr-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(12, 13, 16, 0.78);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  padding: 16px;
+}
+
+.qr-overlay.success {
+  background: rgba(16, 138, 88, 0.9);
+}
+
+.qr-overlay-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 54px;
-  color: #34c759;
+}
+
+.qr-retry {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  background: var(--mp-bg-secondary);
+  color: var(--mp-text-2);
+  font-size: 13px;
 }
 
 .login-status {
   margin-top: 16px;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--mp-text);
+  color: var(--mp-text-2);
   text-align: center;
 }
 
-.login-tip {
+.login-status.success {
+  color: #10b981;
+}
+
+.login-status.error {
+  color: var(--mp-danger);
+}
+
+.login-error {
   margin-top: 6px;
   font-size: 11.5px;
-  color: var(--mp-text-3);
+  color: var(--mp-danger);
   text-align: center;
 }
 
-@keyframes login-fade {
-  from {
-    opacity: 0;
-  }
+.login-steps {
+  margin: 16px 0 0;
+  padding: 0 0 0 18px;
+  width: 100%;
+  color: var(--mp-text-3);
+  font-size: 11.5px;
+  line-height: 1.9;
 }
 
-@keyframes login-pop {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -46%) scale(0.92);
-  }
+.login-steps li::marker {
+  color: var(--mp-primary);
+  font-weight: 700;
 }
 
-/* ============ 横屏：歌单双列（全局规则），箭头/删除按钮始终贴右缘 ============ */
-@media (orientation: landscape) {
-  .pl-row {
-    width: 100%;
-    box-sizing: border-box;
-  }
+.login-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--mp-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
 
-  .pl-arrow,
-  .pl-del {
-    margin-left: auto;
-    flex-shrink: 0;
-  }
+/* ==================== 账号管理 ==================== */
+.account-sheet {
+  padding: 2px 20px 16px;
+}
 
-  .user-card {
-    max-width: 560px;
-    margin-left: auto;
-    margin-right: auto;
-  }
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1.5px solid transparent;
+  border-radius: 18px;
+  background: var(--mp-bg-secondary);
+  margin-bottom: 8px;
+  color: var(--mp-text);
+  text-align: left;
+}
+
+.account-row.active {
+  border-color: var(--mp-primary);
+  background: color-mix(in srgb, var(--mp-primary) 7%, var(--mp-bg-elevated));
+}
+
+.account-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--mp-fill-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.account-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.account-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.account-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.account-sub {
+  font-size: 10.5px;
+  color: var(--mp-text-3);
+}
+
+.account-check {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--mp-primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.account-switch {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mp-primary);
+  flex-shrink: 0;
+}
+
+.account-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.acc-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--mp-fill);
+  color: var(--mp-text);
+  font-size: 13px;
+  font-weight: 550;
+  text-align: left;
+}
+
+.acc-action.danger {
+  color: var(--mp-danger);
 }
 </style>

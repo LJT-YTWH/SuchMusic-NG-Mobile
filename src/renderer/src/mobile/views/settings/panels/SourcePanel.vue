@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { NSpin, useMessage, useDialog } from 'naive-ui'
+import { computed, onMounted, ref } from 'vue'
+import { NSpin, useMessage } from 'naive-ui'
 import { useSettingsStore } from '../../../../stores/settingsStore'
 import { usePluginStore } from '../../../../stores/pluginStore'
+import { useV2PluginStore, type V2PluginEntry } from '../../../../stores/v2PluginStore'
 import PluginWidgetSheet from '../../../components/PluginWidgetSheet.vue'
+import AppSheet from '../../../../ui/dialog/AppSheet.vue'
+import AppIcon from '../../../../ui/AppIcon.vue'
+import { appDialog } from '../../../../ui/dialog/service'
 import type { Plugin } from '../../../../types/plugin'
 
-// 音源与插件：首选平台、首选音质、插件管理
+// 音源与插件：首选平台、首选音质、v2 拓展、旧版插件
 const settingsStore = useSettingsStore()
 const pluginStore = usePluginStore()
+const v2Store = useV2PluginStore()
 const message = useMessage()
-const dialog = useDialog()
 
 const platforms = [
   { label: '所有平台', value: 'all' },
@@ -89,20 +93,80 @@ async function togglePlugin(id: string, status?: string): Promise<void> {
 }
 
 function uninstallPlugin(id: string, name: string): void {
-  dialog.warning({
-    title: '卸载插件',
-    content: `确定卸载插件「${name}」吗？`,
-    positiveText: '卸载',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      await pluginStore.uninstallPlugin(id)
-      message.success('已卸载')
-      await refreshPlugins()
-    }
-  })
+  void (async () => {
+    const ok = await appDialog.confirm(`卸载后该插件提供的音源将立即不可用。`, {
+      title: `卸载「${name}」`,
+      confirmText: '卸载',
+      danger: true
+    })
+    if (!ok) return
+    await pluginStore.uninstallPlugin(id)
+    message.success('已卸载')
+    await refreshPlugins()
+  })()
+}
+
+// ==================== v2 拓展 ====================
+
+const v2Url = ref('')
+const showV2Url = ref(false)
+const v2SettingsOpen = ref(false)
+const v2Editing = ref<V2PluginEntry | null>(null)
+const v2Draft = ref<Record<string, unknown>>({})
+
+const v2List = computed(() => v2Store.plugins)
+
+async function importV2File(): Promise<void> {
+  try {
+    const res = await v2Store.importFromFile()
+    if (res.canceled) return
+    if (res.plugin) message.success(`已安装「${res.plugin.header.name}」`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '导入失败')
+  }
+}
+
+async function importV2Url(): Promise<void> {
+  const url = v2Url.value.trim()
+  if (!url) return
+  try {
+    const plugin = await v2Store.importFromUrl(url)
+    message.success(`已安装「${plugin.header.name}」`)
+    v2Url.value = ''
+    showV2Url.value = false
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '导入失败')
+  }
+}
+
+function openV2Settings(plugin: V2PluginEntry): void {
+  v2Editing.value = plugin
+  v2Draft.value = { ...plugin.settings }
+  v2SettingsOpen.value = true
+}
+
+function saveV2Settings(): void {
+  if (!v2Editing.value) return
+  v2Store.updateSettings(v2Editing.value.id, v2Draft.value)
+  v2SettingsOpen.value = false
+  message.success('设置已保存')
+}
+
+function removeV2(plugin: V2PluginEntry): void {
+  void (async () => {
+    const ok = await appDialog.confirm('卸载后该音源将从搜索与播放中移除。', {
+      title: `卸载「${plugin.header.name}」`,
+      confirmText: '卸载',
+      danger: true
+    })
+    if (!ok) return
+    v2Store.remove(plugin.id)
+    message.success('已卸载')
+  })()
 }
 
 onMounted(() => {
+  v2Store.hydrate()
   void refreshPlugins()
 })
 </script>
@@ -135,7 +199,51 @@ onMounted(() => {
       </span>
     </div>
 
-    <div class="mp-section-title">音源插件</div>
+    <div class="mp-section-title">音源拓展（Such v2）</div>
+    <div class="mp-list setting-list">
+      <div v-for="p in v2List" :key="p.id" class="plugin-row v2-row">
+        <div class="plugin-main">
+          <div class="plugin-name">
+            {{ p.header.name }}
+            <span class="plugin-badge" :class="{ off: !p.enabled }">{{ p.enabled ? '已启用' : '已停用' }}</span>
+          </div>
+          <div class="plugin-sub">
+            v{{ p.header.version }} · {{ p.header.author }} · {{ p.sources.map((s) => s.name).join(' / ') }}
+          </div>
+          <div v-if="v2Store.runtimeErrors[p.id]" class="v2-error">
+            {{ v2Store.runtimeErrors[p.id] }}
+          </div>
+        </div>
+        <div class="plugin-actions">
+          <span v-if="p.settingsSchema.length" class="plugin-btn" @click="openV2Settings(p)">设置</span>
+          <span class="plugin-btn" @click="v2Store.setEnabled(p.id, !p.enabled)">{{ p.enabled ? '停用' : '启用' }}</span>
+          <span class="plugin-btn danger" @click="removeV2(p)">卸载</span>
+        </div>
+      </div>
+
+      <div v-if="!v2List.length" class="empty-plugins">
+        尚未安装 Such v2 音源拓展。安装后可搜索 Apple Music、酷狗等平台。
+      </div>
+
+      <div class="setting-row" @click="importV2File">
+        <span class="row-label"><AppIcon name="folder" :size="18" class="row-ic" />从文件导入 v2 拓展</span>
+        <AppIcon name="chevron-right" :size="15" class="row-arrow" />
+      </div>
+      <div class="setting-row" @click="showV2Url = !showV2Url">
+        <span class="row-label"><AppIcon name="link" :size="18" class="row-ic" />从 URL 导入 v2 拓展</span>
+        <AppIcon :name="showV2Url ? 'chevron-down' : 'chevron-right'" :size="15" class="row-arrow" />
+      </div>
+      <div v-if="showV2Url" class="url-input-row">
+        <div class="mp-input">
+          <input v-model="v2Url" placeholder="https://…/plugin.js" @keyup.enter="importV2Url" />
+        </div>
+        <button class="mp-btn-primary url-btn" :disabled="v2Store.installing" @click="importV2Url">
+          {{ v2Store.installing ? '导入中' : '导入' }}
+        </button>
+      </div>
+    </div>
+
+    <div class="mp-section-title">音源插件（旧版）</div>
     <div class="mp-list setting-list">
       <div class="setting-row" @click="importFromFile">
         <span class="row-label"><i class="mgc_folder_3_line row-ic"></i>从文件导入插件</span>
@@ -184,5 +292,86 @@ onMounted(() => {
 
     <!-- UI 组件插件面板 -->
     <PluginWidgetSheet v-model:show="showWidgetSheet" :plugin="currentWidgetPlugin" />
+
+    <!-- v2 拓展设置 -->
+    <AppSheet v-model:show="v2SettingsOpen" :title="v2Editing?.header.name || '拓展设置'" subtitle="修改后立即生效">
+      <div v-if="v2Editing" class="v2-settings">
+        <div v-for="field in v2Editing.settingsSchema" :key="field.key" class="v2-field">
+          <div class="v2-field-label">{{ field.label || field.key }}</div>
+          <div v-if="field.description" class="v2-field-desc">{{ field.description }}</div>
+          <select
+            v-if="field.type === 'select' && field.options"
+            v-model="v2Draft[field.key]"
+            class="v2-select"
+          >
+            <option v-for="opt in field.options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+          <div v-else class="mp-input">
+            <input
+              v-model="v2Draft[field.key]"
+              :type="field.secret ? 'password' : 'text'"
+              :placeholder="field.placeholder || field.default ? String(field.default || '') : ''"
+            />
+          </div>
+        </div>
+        <button class="mp-btn-primary v2-save" @click="saveV2Settings">保存设置</button>
+      </div>
+    </AppSheet>
   </div>
 </template>
+
+<style scoped>
+.v2-row .plugin-sub {
+  line-height: 1.5;
+}
+
+.plugin-badge.off {
+  background: var(--mp-fill-strong);
+  color: var(--mp-text-3);
+}
+
+.v2-error {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--mp-danger);
+  word-break: break-word;
+}
+
+.v2-settings {
+  padding: 2px 20px 20px;
+}
+
+.v2-field {
+  margin-bottom: 16px;
+}
+
+.v2-field-label {
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+
+.v2-field-desc {
+  font-size: 11px;
+  color: var(--mp-text-3);
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+
+.v2-select {
+  width: 100%;
+  height: 46px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--mp-fill);
+  color: var(--mp-text);
+  font-size: 13px;
+  padding: 0 12px;
+}
+
+.v2-save {
+  width: 100%;
+  height: 48px;
+  margin-top: 4px;
+}
+</style>

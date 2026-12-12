@@ -1,28 +1,37 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import HomeView from '../views/HomeView.vue'
-import LocalMusicView from '../views/LocalMusicView.vue'
-import PlaylistView from '../views/PlaylistView.vue'
-import PlaylistDetailView from '../views/PlaylistDetailView.vue'
-import RecentPlayView from '../views/RecentPlayView.vue'
-import PlaylistSquareView from '../views/PlaylistSquareView.vue'
-import ToplistView from '../views/ToplistView.vue'
-import SearchView from '../views/SearchView.vue'
-import DesktopLyricView from '../views/DesktopLyricView.vue'
-import TaskbarLyricView from '../views/TaskbarLyricView.vue'
-import MainLayout from '../layout/MainLayout.vue'
-import MobileLayout from '../layout/MobileLayout.vue'
 import { isNativeMobile } from '../platform'
 
+// 全部路由组件按需加载：移动端首屏不再打包桌面端页面与其重型依赖（歌词引擎、任务栏歌词等），
+// 首包体积和冷启动时间显著下降。
+const HomeView = () => import('../views/HomeView.vue')
+const LocalMusicView = () => import('../views/LocalMusicView.vue')
+const PlaylistView = () => import('../views/PlaylistView.vue')
+const PlaylistDetailView = () => import('../views/PlaylistDetailView.vue')
+const RecentPlayView = () => import('../views/RecentPlayView.vue')
+const PlaylistSquareView = () => import('../views/PlaylistSquareView.vue')
+const ToplistView = () => import('../views/ToplistView.vue')
+const SearchView = () => import('../views/SearchView.vue')
+const DesktopLyricView = () => import('../views/DesktopLyricView.vue')
+const TaskbarLyricView = () => import('../views/TaskbarLyricView.vue')
+const MainLayout = () => import('../layout/MainLayout.vue')
+const MobileLayout = () => import('../layout/MobileLayout.vue')
+
 // 移动端视图
-import MobileHomeView from '../mobile/views/MobileHomeView.vue'
-import MobileLocalMusicView from '../mobile/views/MobileLocalMusicView.vue'
-import MobilePlaylistView from '../mobile/views/MobilePlaylistView.vue'
-import MobilePlaylistDetailView from '../mobile/views/MobilePlaylistDetailView.vue'
-import MobileRecentView from '../mobile/views/MobileRecentView.vue'
-import MobileSquareView from '../mobile/views/MobileSquareView.vue'
-import MobileToplistView from '../mobile/views/MobileToplistView.vue'
-import MobileSearchView from '../mobile/views/MobileSearchView.vue'
-import MobileOnlinePlaylistView from '../mobile/views/MobileOnlinePlaylistView.vue'
+const MobileHomeView = () => import('../mobile/views/MobileHomeView.vue')
+const MobileLocalMusicView = () => import('../mobile/views/MobileLocalMusicView.vue')
+const MobilePlaylistView = () => import('../mobile/views/MobilePlaylistView.vue')
+const MobilePlaylistDetailView = () => import('../mobile/views/MobilePlaylistDetailView.vue')
+const MobileRecentView = () => import('../mobile/views/MobileRecentView.vue')
+const MobileSquareView = () => import('../mobile/views/MobileSquareView.vue')
+const MobileToplistView = () => import('../mobile/views/MobileToplistView.vue')
+const MobileSearchView = () => import('../mobile/views/MobileSearchView.vue')
+const MobileOnlinePlaylistView = () => import('../mobile/views/MobileOnlinePlaylistView.vue')
+
+// 1.6.0 新增页面按需加载，避免拖慢首屏
+const MobileDailyView = () => import('../mobile/views/MobileDailyView.vue')
+const MobileArtistView = () => import('../mobile/views/MobileArtistView.vue')
+const MobileAlbumView = () => import('../mobile/views/MobileAlbumView.vue')
+const MobileStatsView = () => import('../mobile/views/MobileStatsView.vue')
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -76,6 +85,26 @@ const router = createRouter({
           path: 'online-playlist/:id',
           name: 'online-playlist',
           component: MobileOnlinePlaylistView
+        },
+        {
+          path: 'daily',
+          name: 'daily',
+          component: MobileDailyView
+        },
+        {
+          path: 'artist/:id',
+          name: 'artist',
+          component: MobileArtistView
+        },
+        {
+          path: 'album/:id',
+          name: 'album',
+          component: MobileAlbumView
+        },
+        {
+          path: 'stats',
+          name: 'stats',
+          component: MobileStatsView
         },
         {
           // 设置（移动端）

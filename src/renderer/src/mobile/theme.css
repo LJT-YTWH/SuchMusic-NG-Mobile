@@ -948,3 +948,8 @@ body.is-mobile .n-message-container {
   top: 50% !important;
   transform: translateY(-50%);
 }
+
+/* 1.6.0：不同皮肤底栏高度不同，统一用页面内 .mp-bottom-space 避让 */
+body.is-mobile .mp-bottom-space {
+  height: calc(104px + var(--sab, 0px));
+}

@@ -1,20 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, onMounted } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch, onMounted } from 'vue'
 import { NSlider, NIcon, NText, NButton, NPopover, useThemeVars, NDrawer, NDrawerContent, NEmpty, NDropdown, useMessage } from 'naive-ui'
 import { usePlayerStore, type PlayerSong } from '../../stores/playerStore'
 import { usePlaylistStore } from '../../stores/playlistStore'
 import defaultCover from '@renderer/assets/icon.png'
 import { webAudioEngine } from '../../audio/audio-engine'
-import PlayerPage from './PlayerPage.vue'
-import MobilePlayerPage from '../../mobile/views/MobilePlayerPage.vue'
-import MobileKaraokeOverlay from '../../mobile/components/MobileKaraokeOverlay.vue'
+// 播放页体积较大（歌词引擎 / 逐字歌词 / 评论），改为异步加载：
+// 首屏不解析这 1MB+ 的代码，点开播放页时再加载，启动明显更快
+const PlayerPage = defineAsyncComponent(() => import('./PlayerPage.vue'))
+const MobilePlayerPage = defineAsyncComponent(() => import('../../mobile/views/MobilePlayerPage.vue'))
+const MobileKaraokeOverlay = defineAsyncComponent(() => import('../../mobile/components/MobileKaraokeOverlay.vue'))
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useDesktopLyric } from '../../composables/useDesktopLyric'
 import { useTaskbarLyric } from '../../composables/useTaskbarLyric'
 import { runSnowdropGetMusicUrl, NO_ACTIVE_SOURCE_PLUGIN_MSG } from '../../apis/snowdrop-transform'
+import { fetchSongUrl } from '../../apis/netease/service'
+import { cloudSearch } from '../../apis/netease/search'
 import { fetchGMALyric } from '../../apis/gma'
 import { AudioPlayerManager } from '../../utils/audioPlayerManager'
 import { isNativeMobile } from '../../platform'
+import { useV2PluginStore } from '../../stores/v2PluginStore'
 
 const themeVars = useThemeVars()
 const message = useMessage()
@@ -24,6 +29,134 @@ const notifyIfNoSourcePlugin = (e: unknown): void => {
   if (String((e as any)?.message || e || '').includes(NO_ACTIVE_SOURCE_PLUGIN_MSG)) {
     message.warning('用户未配置音源，请前往我的-设置-音源与插件中配置')
   }
+}
+
+/**
+ * 在线播放地址解析（1.6.0）
+ * 网易云曲目优先走内置接口直链（/song/url/v1），登录后即可直接播放，
+ * 不再强制要求安装第三方音源插件；直链失败（无版权 / 需会员）时再回退插件。
+ * 其它平台仍然由插件解析。
+ */
+const qualityToNeteaseLevel = (quality: string): string => {
+  const q = String(quality || '').toLowerCase()
+  if (q.includes('flac') || q.includes('lossless') || q.includes('hires')) return 'lossless'
+  if (q.includes('320') || q.includes('exhigh') || q.includes('high')) return 'exhigh'
+  return 'standard'
+}
+
+const normalizeTrackText = (text: string): string =>
+  String(text || '')
+    .toLowerCase()
+    .replace(/[\s\-_/\\()（）\[\]【】,.，。'"]/g, '')
+
+/**
+ * 第三方音源不可用（会员 / 版权 / 解析失败）时的兜底：
+ * 用「歌名 + 歌手」在网易云再搜一次，命中同曲且能取到直链就切回网易云播放。
+ */
+const probeAudioDuration = (url: string): Promise<number | null> =>
+  new Promise((resolve) => {
+    const audio = new Audio()
+    let settled = false
+    const done = (value: number | null): void => {
+      if (settled) return
+      settled = true
+      audio.onloadedmetadata = null
+      audio.onerror = null
+      audio.removeAttribute('src')
+      audio.load()
+      resolve(value)
+    }
+    audio.preload = 'metadata'
+    audio.onloadedmetadata = () => done(Number.isFinite(audio.duration) ? audio.duration : null)
+    audio.onerror = () => done(null)
+    window.setTimeout(() => done(null), 5000)
+    audio.src = url
+    audio.load()
+  })
+
+const tryNeteaseFallback = async (
+  song: PlayerSong
+): Promise<{ url: string; id: number } | null> => {
+  // 搜索页已找到同曲网易云 id：直接取直链，跳过慢搜索
+  if (song.neteaseFallbackId) {
+    try {
+      const direct = await fetchSongUrl(song.neteaseFallbackId, 'exhigh')
+      if (direct) return { url: direct, id: song.neteaseFallbackId }
+    } catch {
+      /* 继续走搜索兜底 */
+    }
+  }
+  const keyword = `${song.title || ''} ${song.artist || ''}`.trim()
+  if (!keyword) return null
+  try {
+    const res = await cloudSearch(keyword, 1, 10)
+    const targetTitle = normalizeTrackText(song.title || '')
+    const targetArtist = normalizeTrackText(song.artist || '')
+    const candidates = (res?.result?.songs || []).filter((item) => {
+      const title = normalizeTrackText(item.name)
+      const artist = normalizeTrackText((item.ar || []).map((a) => a.name).join(''))
+      const titleHit = title === targetTitle || title.includes(targetTitle) || targetTitle.includes(title)
+      const artistHit = !targetArtist || artist.includes(targetArtist) || targetArtist.includes(artist)
+      return titleHit && artistHit
+    })
+    for (const item of candidates.slice(0, 4)) {
+      const url = await fetchSongUrl(item.id, 'exhigh')
+      if (url) return { url, id: item.id }
+    }
+  } catch (e) {
+    console.warn('[PlayerBar] 网易云兜底搜索失败', e)
+  }
+  return null
+}
+
+const resolveOnlineMusicUrl = async (
+  source: string,
+  song: PlayerSong,
+  musicInfo: { id: string; name: string; singer: string; albumName: string; pic: string; songmid: string; mediaId: string },
+  quality: string
+): Promise<{ url: string | null; via: string; fallbackId?: number }> => {
+  // v2 插件音源：直接按候选 ref 解析，不经过落雪转换层
+  if (song.pluginId && song.pluginSourceKey && song.pluginRef) {
+    const v2 = useV2PluginStore()
+    try {
+      const result = await v2.resolveUrl(song.pluginId, song.pluginSourceKey, song.pluginRef as any, quality)
+      // 酷狗等源对 VIP 曲目会返回 30~60 秒试听片段。播放前探测真实时长，
+      // 明显短于歌曲总时长时视为试听，自动切回网易云，避免“进度条走到一半就结束”。
+      if (song.durationMs && song.durationMs > 15000) {
+        const actual = await probeAudioDuration(result.url)
+        if (actual && actual * 1000 < song.durationMs * 0.82) {
+          throw new Error('该曲目仅提供试听片段')
+        }
+      }
+      return { url: result.url, via: 'v2-plugin' }
+    } catch (e) {
+      // 第三方源常见：VIP / 付费 / 版权下架。先尝试自动切回网易云，仍失败再把原始原因抛给界面。
+      const fallback = await tryNeteaseFallback(song)
+      if (fallback) {
+        message.info('该曲目在当前音源不可用，已自动切换网易云音源')
+        return { url: fallback.url, via: 'netease-fallback', fallbackId: fallback.id }
+      }
+      throw e
+    }
+  }
+  if (source === 'wy') {
+    const rawId = Number(song.sourceSongId ?? song.id)
+    if (Number.isFinite(rawId) && rawId > 0) {
+      const direct = await fetchSongUrl(rawId, qualityToNeteaseLevel(quality))
+      if (direct) return { url: direct, via: 'netease' }
+    }
+    try {
+      const result = await runSnowdropGetMusicUrl(source, musicInfo, quality)
+      return { ...result, via: 'plugin' }
+    } catch (e) {
+      if (String((e as any)?.message || e || '').includes(NO_ACTIVE_SOURCE_PLUGIN_MSG)) {
+        throw new Error('网易云未返回播放地址：请确认已登录、歌曲有版权，或在设置中配置音源插件')
+      }
+      throw e
+    }
+  }
+  const result = await runSnowdropGetMusicUrl(source, musicInfo, quality)
+  return { ...result, via: 'plugin' }
 }
 
 // 简单混合两个十六进制颜色，用于活跃列表项背景过渡
@@ -79,6 +212,13 @@ const resolveLyricSource = (song: PlayerSong): string => {
 
 // 歌词重试获取函数
 const fetchLyricWithRetry = async (id: string, source: string): Promise<string> => {
+  // v2 插件曲目：按候选 ref 向插件请求歌词；插件没有歌词能力时直接返回空
+  const pluginSong = player.currentSong
+  if (pluginSong?.pluginId && pluginSong.pluginSourceKey && pluginSong.pluginRef) {
+    const v2 = useV2PluginStore()
+    return (await v2.lyric(pluginSong.pluginId, pluginSong.pluginSourceKey, pluginSong.pluginRef as any)) || ''
+  }
+
   const { fetchNewLyric } = await import('../../apis/netease/lyric')
   
   let attempt = 0
@@ -337,7 +477,8 @@ const loadAndPlaySong = async (song: PlayerSong, forcePlay: boolean = false) => 
          }).catch(e => console.error('Failed to fetch lyric in PlayerBar:', e))
       }
 
-      const { url } = await runSnowdropGetMusicUrl(source, musicInfo, quality)
+      const resolved = await resolveOnlineMusicUrl(source, song, musicInfo, quality)
+      const { url, fallbackId } = resolved
       if (player.currentSong?.id !== currentProcessId) return
 
       if (!url) {
@@ -447,18 +588,36 @@ const loadAndPlaySong = async (song: PlayerSong, forcePlay: boolean = false) => 
         // 优先保留引擎已解析出的真实时长（onloadedmetadata 可能先于此处执行）
         durationMs: player.currentSong?.durationMs || song.durationMs || 0,
         filePath: cacheFilePath || undefined,
-        source: song.source,
-        sourceSongId: song.sourceSongId,
-        // 保留已有的歌词，防止被覆盖为空
-        lyrics: song.lyrics || player.currentSong?.lyrics
+        source: fallbackId ? 'netease' : song.source,
+        sourceSongId: fallbackId ? String(fallbackId) : song.sourceSongId,
+        // 保留 v2 插件音源定位信息，否则后续歌词 / 重试 / 续播会丢失音源
+        // 若已自动兜底到网易云，则清空插件字段，后续歌词 / 重试走网易云
+        pluginId: fallbackId ? undefined : song.pluginId,
+        pluginSourceKey: fallbackId ? undefined : song.pluginSourceKey,
+        pluginRef: fallbackId ? undefined : song.pluginRef,
+        // 兜底到网易云时旧插件的歌词不可复用，清空后重新拉取
+        lyrics: fallbackId ? '' : song.lyrics || player.currentSong?.lyrics
       }
+      console.log('[PlayerBar] 播放地址', resolved.via, (url || '').slice(0, 140))
       player.setCurrentSong(updatedSong)
+      if (fallbackId) {
+        fetchLyricWithRetry(String(fallbackId), 'wy')
+          .then((lyric) => {
+            if (lyric && player.currentSong?.id === updatedSong.id) player.setLyrics(lyric)
+          })
+          .catch(() => {})
+      }
       if (shouldPlay) {
         player.setPlaying(true)
       }
     } catch (e) {
       console.error('[PlayerBar] 获取并播放在线歌曲失败:', e)
+      message.error(`无法播放：${String((e as any)?.message || e || '未知错误')}`)
       notifyIfNoSourcePlugin(e)
+      if (player.currentSong?.id === currentProcessId) {
+        player.setPlaying(false)
+        player.isLoading = false
+      }
     }
   }
 
@@ -510,7 +669,7 @@ const loadAndPlaySong = async (song: PlayerSong, forcePlay: boolean = false) => 
       const source = 'wy'
       const quality = settingsStore.source.preferredQuality || '128k'
 
-      const { url } = await runSnowdropGetMusicUrl(source, musicInfo, quality)
+      const { url } = await resolveOnlineMusicUrl(source, song, musicInfo, quality)
       if (player.currentSong?.id !== currentProcessId) return
       if (!url) {
         throw new Error('未获取到播放链接')

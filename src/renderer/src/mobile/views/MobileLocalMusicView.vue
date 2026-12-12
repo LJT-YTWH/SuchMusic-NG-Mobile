@@ -1,23 +1,27 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { NSpin, NEmpty, useMessage, useDialog } from 'naive-ui'
+import { NSpin, NEmpty, useMessage } from 'naive-ui'
+import { appDialog } from '../../ui/dialog/service'
 import { useLocalMusicStore, type LocalSong } from '../../stores/localMusicStore'
 import { usePlayerStore, type PlayerSong } from '../../stores/playerStore'
 import { usePlaylistStore, type PlaylistTrack } from '../../stores/playlistStore'
 import MobileSongRow from '../components/MobileSongRow.vue'
 import MobileCoverFlow, { type CoverFlowItem } from '../components/MobileCoverFlow.vue'
+import AppSheet from '../../ui/dialog/AppSheet.vue'
+import AppIcon from '../../ui/AppIcon.vue'
 import LayoutModeToggle from '../components/LayoutModeToggle.vue'
 import { useVirtualRows } from '../composables/useVirtualRows'
 import { useLibraryLayout } from '../composables/useLibraryLayout'
 import { useLandscape } from '../composables/useLandscape'
+import { tvState } from '../tv/remoteControl'
 
 const localStore = useLocalMusicStore()
 const player = usePlayerStore()
 const playlistStore = usePlaylistStore()
 const message = useMessage()
-const dialog = useDialog()
 
 const filter = ref('')
+const browseMode = ref<'songs' | 'albums' | 'artists' | 'folders'>('songs')
 const scanning = computed(() => localStore.loading)
 
 const songs = computed(() => {
@@ -144,25 +148,24 @@ function removeSelected(): void {
     message.info('请先选择歌曲')
     return
   }
-  dialog.warning({
-    title: '批量删除',
-    content: `确定从设备删除选中的 ${list.length} 首歌曲吗？此操作不可恢复。`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        const paths = list.map((s) => s.filePath).filter(Boolean) as string[]
-        await window.electron.ipcRenderer.invoke('local-music:delete', paths)
-        const ids = new Set(list.map((s) => String(s.id)))
-        localStore.songs = localStore.songs.filter((s) => !ids.has(String(s.id)))
-        selected.value = new Set()
-        selectMode.value = false
-        message.success(`已删除 ${list.length} 首歌曲`)
-      } catch {
-        message.error('删除失败')
-      }
+  void (async () => {
+    const ok = await appDialog.confirm(
+      `确定从设备删除选中的 ${list.length} 首歌曲吗？此操作不可恢复。`,
+      { title: '批量删除', confirmText: '删除', danger: true }
+    )
+    if (!ok) return
+    try {
+      const paths = list.map((s) => s.filePath).filter(Boolean) as string[]
+      await window.electron.ipcRenderer.invoke('local-music:delete', paths)
+      const ids = new Set(list.map((s) => String(s.id)))
+      localStore.songs = localStore.songs.filter((s) => !ids.has(String(s.id)))
+      selected.value = new Set()
+      selectMode.value = false
+      message.success(`已删除 ${list.length} 首歌曲`)
+    } catch {
+      message.error('删除失败')
     }
-  })
+  })()
 }
 
 // 批量保存为歌单（新建 或 追加到已有歌单）
@@ -242,21 +245,21 @@ function addSelectedToPlaylist(playlistId: string): void {
 }
 
 function removeSong(song: PlayerSong): void {
-  dialog.warning({
-    title: '删除文件',
-    content: `确定从设备删除「${song.title}」吗？此操作不可恢复。`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        await window.electron.ipcRenderer.invoke('local-music:delete', [song.filePath])
-        localStore.songs = localStore.songs.filter((s) => String(s.id) !== String(song.id))
-        message.success('已删除')
-      } catch {
-        message.error('删除失败')
-      }
+  void (async () => {
+    const ok = await appDialog.confirm(`确定从设备删除「${song.title}」吗？此操作不可恢复。`, {
+      title: '删除文件',
+      confirmText: '删除',
+      danger: true
+    })
+    if (!ok) return
+    try {
+      await window.electron.ipcRenderer.invoke('local-music:delete', [song.filePath])
+      localStore.songs = localStore.songs.filter((s) => String(s.id) !== String(song.id))
+      message.success('已删除')
+    } catch {
+      message.error('删除失败')
     }
-  })
+  })()
 }
 
 // ==================== 横屏 Cover Flow（按专辑浏览） ====================
@@ -298,8 +301,130 @@ const flowItems = computed<CoverFlowItem[]>(() =>
   }))
 )
 
+interface LocalGroup {
+  key: string
+  name: string
+  subtitle: string
+  cover: string
+  songs: PlayerSong[]
+}
+
+/** 按歌手聚合（与 PC 版「歌手」页一致） */
+const artistGroups = computed<LocalGroup[]>(() => {
+  const map = new Map<string, PlayerSong[]>()
+  for (const song of localStore.songs) {
+    const name = (song.ar || []).map((a) => a.name).filter(Boolean).join(' / ') || song.artist || '未知歌手'
+    const list = map.get(name)
+    if (list) list.push(mapSong(song))
+    else map.set(name, [mapSong(song)])
+  }
+  return [...map.entries()]
+    .map(([name, list]) => ({
+      key: `artist:${name}`,
+      name,
+      subtitle: `${list.length} 首歌曲`,
+      cover: list.find((s) => s.cover)?.cover || '',
+      songs: list
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+})
+
+/** 按文件夹聚合（与 PC 版「文件夹」页一致） */
+const folderGroups = computed<LocalGroup[]>(() => {
+  const map = new Map<string, PlayerSong[]>()
+  for (const song of localStore.songs) {
+    const path = String(song.path || song.filePath || '')
+    const clean = path.replace(/^file:\/\//, '')
+    const parts = clean.split('/').filter(Boolean)
+    const dir = parts.slice(0, -1).join('/') || '设备根目录'
+    const list = map.get(dir)
+    if (list) list.push(mapSong(song))
+    else map.set(dir, [mapSong(song)])
+  }
+  return [...map.entries()]
+    .map(([dir, list]) => {
+      const parts = dir.split('/')
+      return {
+        key: `folder:${dir}`,
+        name: parts[parts.length - 1] || dir,
+        subtitle: `${list.length} 首 · ${dir}`,
+        cover: list.find((s) => s.cover)?.cover || '',
+        songs: list
+      }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+})
+
+const albumGroups = computed<LocalGroup[]>(() =>
+  albums.value.map((album) => ({
+    key: album.key,
+    name: album.name,
+    subtitle: `${album.artist} · ${album.songs.length} 首`,
+    cover: album.cover,
+    songs: album.songs
+  }))
+)
+
+const currentSongId = computed(() => String(player.currentSong?.id || ''))
+const allPlaylists = computed(() => playlistStore.playlists)
+const hasPlaylists = computed(() => allPlaylists.value.length > 0)
+
+const kw = computed(() => filter.value.trim().toLowerCase())
+const matchGroup = (group: LocalGroup): boolean => {
+  if (!kw.value) return true
+  return (
+    group.name.toLowerCase().includes(kw.value) ||
+    group.songs.some((s) => s.title.toLowerCase().includes(kw.value) || s.artist.toLowerCase().includes(kw.value))
+  )
+}
+const currentGroups = computed<LocalGroup[]>(() => {
+  if (browseMode.value === 'albums') return albumGroups.value.filter(matchGroup)
+  if (browseMode.value === 'artists') return artistGroups.value.filter(matchGroup)
+  if (browseMode.value === 'folders') return folderGroups.value.filter(matchGroup)
+  return []
+})
+
+const browseTabs = [
+  { key: 'songs', label: '歌曲', icon: 'music' },
+  { key: 'albums', label: '专辑', icon: 'disc' },
+  { key: 'artists', label: '歌手', icon: 'mic' },
+  { key: 'folders', label: '文件夹', icon: 'folder' }
+] as const
+
+const showGroup = ref(false)
+const groupKindLabel = computed(() => {
+  if (browseMode.value === 'albums') return '专辑'
+  if (browseMode.value === 'artists') return '歌手'
+  return '文件夹'
+})
+const activeGroup = ref<LocalGroup | null>(null)
+
+function openGroup(group: LocalGroup): void {
+  activeGroup.value = group
+  showGroup.value = true
+}
+
+function playGroup(group = activeGroup.value): void {
+  if (!group?.songs.length) return
+  showGroup.value = false
+  player.setPlaylistForSource('local', group.songs, true)
+  player.playSongAtIndex(0)
+  player.setPlayerPageShown(true)
+}
+
+function playGroupSong(song: PlayerSong): void {
+  const group = activeGroup.value
+  if (!group) return
+  const index = group.songs.findIndex((s) => String(s.id) === String(song.id))
+  showGroup.value = false
+  player.setPlaylistForSource('local', group.songs, true)
+  player.playSongAtIndex(Math.max(0, index))
+  player.setPlayerPageShown(true)
+}
+
+
 const flowActive = computed(
-  () => useCoverFlowNow.value && !selectMode.value && albums.value.length > 0
+  () => useCoverFlowNow.value && !selectMode.value && !tvState.active && albums.value.length > 0
 )
 
 /** 点击居中的专辑封面：整张专辑加入播放列表并开始播放 */
@@ -359,12 +484,40 @@ onMounted(() => {
       @select="onFlowSelect"
     />
 
-    <div v-else class="filter-bar mp-rise" style="--mp-rise-delay: 0.05s">
+    <template v-else>
+    <div class="local-tabs mp-rise" style="--mp-rise-delay: 0.04s">
+      <button
+        v-for="tab in browseTabs"
+        :key="tab.key"
+        type="button"
+        class="local-tab"
+        :class="{ active: browseMode === tab.key }"
+        :data-tv-initial="tab.key === 'songs' ? 'true' : undefined"
+        @click="browseMode = tab.key"
+      >
+        <AppIcon :name="tab.icon" :size="15" />
+        <span>{{ tab.label }}</span>
+      </button>
+    </div>
+
+    <div class="filter-bar mp-rise" style="--mp-rise-delay: 0.05s">
       <div class="mp-input filter-input">
         <i class="mgc_search_line"></i>
-        <input v-model="filter" placeholder="搜索本地歌曲" />
+        <input
+          v-model="filter"
+          :placeholder="
+            browseMode === 'songs'
+              ? '搜索本地歌曲'
+              : browseMode === 'albums'
+                ? '搜索专辑'
+                : browseMode === 'artists'
+                  ? '搜索歌手'
+                  : '搜索文件夹'
+          "
+        />
       </div>
     </div>
+    </template>
 
     <div v-if="!flowActive" class="mp-scroll" @scroll.passive="onListScroll">
       <div v-if="scanning" class="scan-loading">
@@ -373,14 +526,38 @@ onMounted(() => {
       </div>
 
       <template v-else>
-        <div class="mp-list mp-rise" style="--mp-rise-delay: 0.1s" v-if="playerSongs.length">
+        <div v-if="browseMode !== 'songs'" class="local-group-grid mp-rise" style="--mp-rise-delay: 0.1s">
+          <button
+            v-for="group in currentGroups"
+            :key="group.key"
+            type="button"
+            class="local-group-card"
+            @click="openGroup(group)"
+          >
+            <span class="lg-cover">
+              <img v-if="group.cover" :src="group.cover" alt="" loading="lazy" />
+              <span v-else class="lg-cover-fallback"><AppIcon name="disc" :size="22" /></span>
+              <span class="lg-play"><AppIcon name="play" :size="14" /></span>
+            </span>
+            <span class="lg-meta">
+              <span class="lg-name">{{ group.name }}</span>
+              <span class="lg-sub">{{ group.subtitle }}</span>
+            </span>
+          </button>
+          <div v-if="!currentGroups.length" class="local-group-empty">
+            <AppIcon name="disc" :size="28" />
+            <p>没有匹配的{{ browseMode === 'albums' ? '专辑' : browseMode === 'artists' ? '歌手' : '文件夹' }}</p>
+          </div>
+        </div>
+
+        <div class="mp-list mp-rise" style="--mp-rise-delay: 0.1s" v-if="browseMode === 'songs' && playerSongs.length">
           <div v-if="listPaddingTop" class="v-spacer" :style="{ height: listPaddingTop + 'px' }"></div>
           <MobileSongRow
             v-for="song in visiblePlayerSongs"
             :key="String(song.id)"
             :song="song"
             show-cover
-            :playing="!selectMode && String(player.currentSong?.id) === String(song.id)"
+            :playing="!selectMode && currentSongId === String(song.id)"
             :class="{ 'row-selected': selectMode && isSelected(song) }"
             @click="onRowClick"
             @action="selectMode ? toggleSelect(song) : removeSong(song)"
@@ -397,7 +574,11 @@ onMounted(() => {
           <div v-if="listPaddingBottom" class="v-spacer" :style="{ height: listPaddingBottom + 'px' }"></div>
         </div>
 
-        <n-empty v-else description="暂无本地音乐，点击右上角扫描" style="padding: 60px 0" />
+        <n-empty
+          v-else-if="browseMode === 'songs'"
+          description="暂无本地音乐，点击右上角扫描"
+          style="padding: 60px 0"
+        />
       </template>
       <div class="mp-bottom-space" :class="{ 'batch-space': selectMode }"></div>
     </div>
@@ -414,11 +595,12 @@ onMounted(() => {
       </button>
     </div>
 
-    <!-- 存为歌单弹层 -->
-    <div v-if="showSavePlaylist" class="mp-sheet-mask" @click="showSavePlaylist = false"></div>
-    <div v-if="showSavePlaylist" class="mp-sheet save-sheet">
-      <div class="sheet-grabber"></div>
-      <div class="sheet-title">存为歌单（{{ selectedSongs.length }} 首）</div>
+    <!-- 存为歌单弹层（统一使用 AppSheet：拖拽 / 返回键 / 横屏居中一致） -->
+    <AppSheet
+      v-model:show="showSavePlaylist"
+      :title="`存为歌单（${selectedSongs.length} 首）`"
+    >
+      <div class="save-sheet">
       <div class="save-form">
         <div class="mp-input">
           <i class="mgc_edit_2_line"></i>
@@ -427,11 +609,11 @@ onMounted(() => {
         <button class="mp-btn-primary save-confirm" @click="confirmSavePlaylist">新建并保存</button>
       </div>
 
-      <div v-if="playlistStore.playlists.length" class="save-existing">
+      <div v-if="hasPlaylists" class="save-existing">
         <div class="save-divider"><span>或添加到已有歌单</span></div>
         <div class="save-pl-list">
           <div
-            v-for="pl in playlistStore.playlists"
+            v-for="pl in allPlaylists"
             :key="pl.id"
             class="save-pl-row"
             @click="addSelectedToPlaylist(pl.id)"
@@ -444,12 +626,279 @@ onMounted(() => {
         </div>
       </div>
       <div class="sheet-bottom-space"></div>
-    </div>
+      </div>
+    </AppSheet>
+
+    <!-- 专辑 / 歌手 / 文件夹详情 -->
+    <AppSheet
+      v-model:show="showGroup"
+      :title="groupKindLabel"
+      :subtitle="activeGroup ? `${activeGroup.songs.length} 首歌曲` : ''"
+    >
+      <div v-if="activeGroup" class="group-sheet">
+        <div class="group-head">
+          <span class="group-cover">
+            <img v-if="activeGroup.cover" :src="activeGroup.cover" alt="" />
+            <span v-else><AppIcon name="disc" :size="26" /></span>
+          </span>
+          <div class="group-head-meta">
+            <strong>{{ activeGroup.name }}</strong>
+            <span>{{ activeGroup.subtitle }}</span>
+          </div>
+          <button class="group-playall" @click="playGroup()">
+            <AppIcon name="play" :size="16" />
+            播放全部
+          </button>
+        </div>
+        <div class="group-songs">
+          <MobileSongRow
+            v-for="song in activeGroup.songs"
+            :key="String(song.id)"
+            :song="song"
+            show-cover
+            :playing="currentSongId === String(song.id)"
+            @click="playGroupSong(song)"
+          />
+        </div>
+      </div>
+    </AppSheet>
   </div>
 </template>
 
 <style scoped>
 /* Cover Flow 使用透明背景，直接沿用页面主题色（不再铺深色舞台） */
+
+.local-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 2px 20px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.local-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.local-tab {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mp-bg-secondary);
+  color: var(--mp-text-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.local-tab:active {
+  transform: scale(0.96);
+}
+
+.local-tab.active {
+  background: var(--mp-primary);
+  color: #fff;
+  box-shadow: 0 8px 18px -12px var(--mp-primary);
+}
+
+.local-group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 6px 20px 0;
+}
+
+.local-group-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  padding: 9px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--mp-bg-elevated);
+  color: var(--mp-text);
+  text-align: left;
+  box-shadow: var(--mp-shadow-sm);
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.16s ease;
+}
+
+.local-group-card:active {
+  transform: scale(0.97);
+}
+
+.lg-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--mp-bg-secondary);
+}
+
+.lg-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lg-cover-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mp-text-3);
+}
+
+.lg-play {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mp-primary) 92%, #000);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.5);
+}
+
+.lg-meta {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 2px 2px;
+}
+
+.lg-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 35px;
+}
+
+.lg-sub {
+  font-size: 11.5px;
+  color: var(--mp-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.local-group-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 64px 0;
+  color: var(--mp-text-3);
+  font-size: 13px;
+}
+
+.group-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 18px 12px;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.group-cover {
+  width: 62px;
+  height: 62px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--mp-bg-secondary);
+  flex: 0 0 auto;
+}
+
+.group-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.group-head-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.group-head-meta strong {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-head-meta span {
+  font-size: 12px;
+  color: var(--mp-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-playall {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 19px;
+  background: var(--mp-primary);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-songs {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 680px) {
+  .local-group-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (orientation: landscape) {
+  .local-group-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
 
 .filter-bar {
   padding: 4px 20px 8px;

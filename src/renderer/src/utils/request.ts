@@ -6,7 +6,7 @@ const BASE_URL = 'https://api.enzymeym.top'
 // 创建 axios 实例
 const service: AxiosInstance = axios.create({
   baseURL: BASE_URL,
-  timeout: 15000, // 请求超时时间
+  timeout: 30000, // 请求超时时间（网关冷请求实测可达 10s+，过短会导致首屏接口假失败）
   headers: {
     'Content-Type': 'application/json;charset=utf-8'
   },

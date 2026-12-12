@@ -2,8 +2,11 @@ package com.suchmusic.app;
 
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -38,6 +41,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppPrefsPlugin.class);
         registerPlugin(FileExportPlugin.class);
         super.onCreate(savedInstanceState);
+        // 调试期开启 WebView 远程调试（chrome://inspect / CDP），方便定位播放与插件问题
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
         // 电视环境识别（uiMode 由系统根据设备类型给出，比 UA 判断更可靠）
         isTelevision = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION;
@@ -45,6 +52,7 @@ public class MainActivity extends BridgeActivity {
         if (bridgeView != null) {
             // 暴露给 Web 端：window.SuchTvInfo.isTv()
             bridgeView.addJavascriptInterface(new TvInfoBridge(), "SuchTvInfo");
+            bridgeView.addJavascriptInterface(new ThemeBridge(), "SuchTheme");
             if (isTelevision) {
                 // 遥控器方向键必须落在 WebView 上才能变成 DOM 键盘事件
                 bridgeView.setFocusable(true);
@@ -103,13 +111,131 @@ public class MainActivity extends BridgeActivity {
      * 其它按键（方向键、返回键、OK）保持系统默认流转：
      * 方向键/OK 由 WebView 转成 DOM 键盘事件交给空间导航，返回键走 onBackPressed 的既有逻辑。
      */
+    private boolean isTvHandledKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_PAGE_UP:
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                return true;
+            default:
+                return keyCode >= KeyEvent.KEYCODE_1 && keyCode <= KeyEvent.KEYCODE_6;
+        }
+    }
+
+    private long lastDpadRepeatAt = 0L;
+    /** Web 端打开电视模式（含强制）后，即使系统没识别成 Android TV，也统一转发遥控器按键 */
+    private boolean tvKeyForwarding = false;
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (isTelevision && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+        // 方向键的 ACTION_UP 也必须吞掉：否则 WebView 会在抬起时再做一次原生焦点导航，
+        // 造成“按一次右键跳两格 / 跳到奇怪控件”的问题。
+        if ((isTelevision || tvKeyForwarding) && event.getAction() == KeyEvent.ACTION_UP
+                && isTvHandledKey(event.getKeyCode())) {
+            return true;
+        }
+        if ((isTelevision || tvKeyForwarding) && event.getAction() == KeyEvent.ACTION_DOWN) {
+            // 方向键长按连续移动：Android 会持续下发 repeat 事件，限速到约 8 次/秒，
+            // 既不会一下冲过头，也不会像之前那样长按只走一格。
+            int keyCode = event.getKeyCode();
+            boolean isDpad = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
+            if (isDpad) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0 || now - lastDpadRepeatAt >= 125) {
+                    lastDpadRepeatAt = now;
+                    switch (keyCode) {
+                        case KeyEvent.KEYCODE_DPAD_UP: dispatchTvKeyToWeb("up"); break;
+                        case KeyEvent.KEYCODE_DPAD_DOWN: dispatchTvKeyToWeb("down"); break;
+                        case KeyEvent.KEYCODE_DPAD_LEFT: dispatchTvKeyToWeb("left"); break;
+                        default: dispatchTvKeyToWeb("right"); break;
+                    }
+                }
+                return true;
+            }
+            if (event.getRepeatCount() != 0) return true;
+
             String action = mediaActionForKey(event.getKeyCode());
             if (action != null && dispatchMediaActionToWeb(action)) return true;
+
+            // 方向键 / OK 统一转给 Web 端空间导航。
+            // Android TV WebView 对 DPAD 的默认处理在不同厂商盒子上差异很大（有的走原生 focus，
+            // 有的直接吞掉），显式转发可以保证所有电视 / 盒子行为一致。
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    dispatchTvKeyToWeb("enter");
+                    return true;
+                case KeyEvent.KEYCODE_CHANNEL_UP:
+                case KeyEvent.KEYCODE_PAGE_UP:
+                    dispatchTvKeyToWeb("pageup");
+                    return true;
+                case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                case KeyEvent.KEYCODE_PAGE_DOWN:
+                    dispatchTvKeyToWeb("pagedown");
+                    return true;
+                case KeyEvent.KEYCODE_MENU:
+                    dispatchTvKeyToWeb("menu");
+                    return true;
+                case KeyEvent.KEYCODE_1:
+                case KeyEvent.KEYCODE_2:
+                case KeyEvent.KEYCODE_3:
+                case KeyEvent.KEYCODE_4:
+                case KeyEvent.KEYCODE_5:
+                case KeyEvent.KEYCODE_6:
+                    dispatchTvKeyToWeb("digit:" + (event.getKeyCode() - KeyEvent.KEYCODE_0));
+                    return true;
+                case KeyEvent.KEYCODE_BACK:
+                    // 先把返回交给 Web：关闭播放页 / 弹层 / 菜单；Web 不需要时才退出应用
+                    dispatchBackToWeb();
+                    return true;
+                default:
+                    break;
+            }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void dispatchTvKeyToWeb(String detail) {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        String js = "try{window.dispatchEvent(new CustomEvent('tv:key',{detail:'" + detail + "'}));}catch(e){}";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private void dispatchBackToWeb() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) {
+            finish();
+            return;
+        }
+        String js = "(function(){try{var e=new CustomEvent('mobile:back',{cancelable:true});"
+                + "window.dispatchEvent(e);return e.defaultPrevented?'1':'0';}catch(err){return '0';}})()";
+        webView.evaluateJavascript(js, value -> {
+            // Web 没有消费返回：按系统习惯退出（电视端没有手势返回）
+            if (value == null || value.equals("\"0\"") || value.equals("0")) {
+                finish();
+            }
+        });
     }
 
     private String mediaActionForKey(int keyCode) {
@@ -137,11 +263,39 @@ public class MainActivity extends BridgeActivity {
         return true;
     }
 
+    /** 状态栏图标深浅：Android 15 上 Capacitor StatusBar 插件偶发不生效，这里直连系统控制器 */
+    public class ThemeBridge {
+        @JavascriptInterface
+        public void setDark(final boolean dark) {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowInsetsController controller = getWindow().getInsetsController();
+                    if (controller != null) {
+                        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        controller.setSystemBarsAppearance(dark ? 0 : mask, mask);
+                    }
+                } else {
+                    View decor = getWindow().getDecorView();
+                    int flags = decor.getSystemUiVisibility();
+                    int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    decor.setSystemUiVisibility(dark ? (flags & ~light) : (flags | light));
+                }
+            });
+        }
+    }
+
     /** 暴露给 Web 端的电视环境信息：window.SuchTvInfo.isTv() */
     public class TvInfoBridge {
         @JavascriptInterface
         public boolean isTv() {
-            return isTelevision;
+            return isTelevision || tvKeyForwarding;
+        }
+
+        @JavascriptInterface
+        public void setTvMode(final boolean on) {
+            tvKeyForwarding = on;
         }
     }
 
@@ -176,7 +330,7 @@ public class MainActivity extends BridgeActivity {
         // 重回前台时重新应用，防止系统恢复状态栏
         if (hasFocus) {
             applySystemBarsForOrientation();
-            if (isTelevision) requestWebViewFocus();
+            if (isTelevision || tvKeyForwarding) requestWebViewFocus();
         }
     }
 

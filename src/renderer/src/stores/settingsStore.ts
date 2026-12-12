@@ -4,6 +4,9 @@ import { webAudioEngine } from '../audio/audio-engine'
 import { setPrimaryColor, setGlobalFontFamily } from '../themes'
 import { isNativeMobile } from '../platform'
 
+/** 设置结构版本：用于一次性迁移会触发白屏的旧性能模式 */
+const SETTINGS_SCHEMA_VERSION = 2
+
 export interface GeneralSettings {
   onlineServices: boolean
   closeAction: 'minimize' | 'quit'
@@ -27,6 +30,12 @@ export interface AppearanceSettings {
   customThemeColor: string
   playlistLayoutStyle: 'classic' | 'modern'
   songListStyle: 'card' | 'plain'
+  /** 界面风格：经典 / 黑胶首页（仅首页使用 Demo 设计） */
+  uiStyle: 'classic' | 'demo'
+  /** 性能模式：auto 按设备能力自动选择，high 全动效，lite 轻量 */
+  performanceMode: 'auto' | 'high' | 'lite'
+  /** 电视模式：auto 按设备识别，on 强制启用遥控器优化，off 关闭 */
+  tvMode: 'auto' | 'on' | 'off'
 }
 
 export interface PlaybackSettings {
@@ -201,7 +210,10 @@ export const useSettingsStore = defineStore('settings', () => {
     themeColorPreset: 'default',
     customThemeColor: '#2C8EFD',
     playlistLayoutStyle: 'classic',
-    songListStyle: 'card'
+    songListStyle: 'card',
+    uiStyle: 'classic',
+    performanceMode: 'auto',
+    tvMode: 'auto'
   })
 
   const playback = ref<PlaybackSettings>({
@@ -400,13 +412,25 @@ export const useSettingsStore = defineStore('settings', () => {
   )
 
   // Persistence (Optional for now, can be expanded later)
-  const loadSettings = () => {
+  const loadSettings = (): boolean => {
+    let migrated = false
     const stored = localStorage.getItem('app-settings')
     if (stored) {
       try {
         const data = JSON.parse(stored)
         if (data.general) general.value = { ...general.value, ...data.general }
         if (data.appearance) appearance.value = { ...appearance.value, ...data.appearance }
+        // 1.6.0 起移除扁平 UI / 独立唱片标签色：旧字段清理掉，避免残留设置影响主题色
+        delete (appearance.value as Record<string, unknown>).demoAccent
+        // 1.6.0 起移除扁平 UI：旧设置回落到经典，避免界面空白
+        if ((appearance.value.uiStyle as string) === 'flat') appearance.value.uiStyle = 'classic'
+        // 1.6.0 的“省电轻量”会给所有节点强制关闭 backdrop-filter，Android WebView 会白屏。
+        // 1.6.1 首次启动时把旧 lite 设置回退到 auto，避免升级后继续卡在白屏；用户可再次手动选择。
+        const schemaVersion = Number(data.schemaVersion) || 0
+        if (schemaVersion < SETTINGS_SCHEMA_VERSION && appearance.value.performanceMode === 'lite') {
+          appearance.value.performanceMode = 'auto'
+          migrated = true
+        }
         if (data.playback) playback.value = { ...playback.value, ...data.playback }
         if (data.local) local.value = { ...local.value, ...data.local }
         if (data.source) source.value = { ...source.value, ...data.source }
@@ -418,10 +442,12 @@ export const useSettingsStore = defineStore('settings', () => {
         console.error('Failed to load settings', e)
       }
     }
+    return migrated
   }
 
   const saveSettings = () => {
     localStorage.setItem('app-settings', JSON.stringify({
+      schemaVersion: SETTINGS_SCHEMA_VERSION,
       general: general.value,
       appearance: appearance.value,
       playback: playback.value,
@@ -440,7 +466,7 @@ export const useSettingsStore = defineStore('settings', () => {
   }, { deep: true })
 
   // Initialize
-  loadSettings()
+  if (loadSettings()) saveSettings()
 
   const updateAppearance = (settings: Partial<AppearanceSettings>) => {
     appearance.value = { ...appearance.value, ...settings }

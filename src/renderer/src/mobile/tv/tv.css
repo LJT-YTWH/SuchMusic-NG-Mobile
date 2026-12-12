@@ -1,35 +1,67 @@
 /* ============================================================
-   安卓电视 / 遥控器样式
-   仅在识别到电视环境（<html class="tv-mode">）时生效，
-   手机 / 平板完全不受影响。
+   安卓电视 / 遥控器样式（1.6.0 重写）
+   仅在 <html class="tv-mode"> 时生效，手机 / 平板不受影响。
+
+   设计依据（Android TV / Google TV 10-foot UI）：
+   - 观看距离 2~3 米：正文 ≥18px，标题 ≥32px
+   - 5% 安全边距，避免过扫描裁切
+   - 焦点必须始终可见、对比强烈、且不引起布局位移
+   - 行优先的横向浏览 + 纵向换行，减少迷路
    ============================================================ */
 
+html.tv-mode body.is-mobile {
+  --mp-font-title-lg: 46px;
+  --mp-font-title: 30px;
+  --mp-font-headline: 22px;
+  --mp-font-body: 18px;
+  --mp-font-sub: 15px;
+  --mp-font-caption: 13px;
+  --tv-safe-x: 4vw;
+  --tv-safe-y: 2.4vh;
+}
+
 /* ==================== 焦点框 ====================
-   电视观看距离通常 2~3 米，焦点必须足够醒目：
-   3px 主题色描边 + 外扩光晕，不改变元素布局（outline 不占位）。 */
+   用 box-shadow + transform 表达，不占布局；颜色跟随皮肤主色。 */
 html.tv-mode body.is-mobile :focus {
-  outline: 3px solid var(--mp-primary, #2c8efd) !important;
-  outline-offset: 4px !important;
-  box-shadow: 0 0 0 7px color-mix(in srgb, var(--mp-primary, #2c8efd) 22%, transparent) !important;
+  outline: none !important;
 }
 
-/* 文本输入框：描边贴边一点，避免遮住输入内容 */
-html.tv-mode body.is-mobile input:focus,
-html.tv-mode body.is-mobile textarea:focus {
-  outline-offset: 1px !important;
-}
-
-/* 焦点元素需要盖住相邻元素的光晕，避免被裁掉 */
-html.tv-mode body.is-mobile .mp-list > :focus,
-html.tv-mode body.is-mobile .mp-scroll > :focus {
+html.tv-mode body.is-mobile .tv-focused {
   position: relative;
-  z-index: 2;
+  z-index: 3;
+  transform: scale(1.035);
+  box-shadow:
+    0 0 0 3px var(--mp-primary, #2c8efd),
+    0 0 0 9px color-mix(in srgb, var(--mp-primary, #2c8efd) 24%, transparent),
+    0 18px 38px -18px rgba(0, 0, 0, 0.6) !important;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.16s ease;
 }
 
-/* 电视端隐藏滚动条（遥控器不依赖滚动条位置） */
+/* 输入框 / 整行容器：描边贴边，不做缩放 */
+html.tv-mode body.is-mobile input.tv-focused,
+html.tv-mode body.is-mobile textarea.tv-focused,
+html.tv-mode body.is-mobile .mp-cell.tv-focused,
+html.tv-mode body.is-mobile .song-row.tv-focused {
+  transform: none;
+}
+
+html.tv-mode body.is-mobile .mp-list > .tv-focused,
+html.tv-mode body.is-mobile .mp-scroll > .tv-focused {
+  z-index: 4;
+}
+
+/* 焦点光晕不被父级 overflow 裁掉 */
 html.tv-mode body.is-mobile .mp-scroll,
-html.tv-mode body.is-mobile ::-webkit-scrollbar {
+html.tv-mode body.is-mobile .mobile-content {
+  overflow-anchor: none;
+}
+
+/* 电视端隐藏滚动条 */
+html.tv-mode body.is-mobile .mp-scroll {
   scrollbar-width: none;
+  scroll-behavior: smooth;
 }
 
 html.tv-mode body.is-mobile ::-webkit-scrollbar {
@@ -37,7 +69,298 @@ html.tv-mode body.is-mobile ::-webkit-scrollbar {
   height: 0;
 }
 
-/* 焦点进入长列表时保持平滑滚动，避免跨屏跳动 */
-html.tv-mode body.is-mobile .mp-scroll {
-  scroll-behavior: smooth;
+/* ==================== 页面骨架 ==================== */
+
+html.tv-mode body.is-mobile .mp-page {
+  max-width: 1760px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+html.tv-mode body.is-mobile .mp-header {
+  padding: var(--tv-safe-y) var(--tv-safe-x) 1.4vh;
+}
+
+html.tv-mode body.is-mobile .mp-title {
+  font-size: var(--mp-font-title-lg);
+  font-weight: 800;
+  letter-spacing: -1.4px;
+}
+
+html.tv-mode body.is-mobile .mp-section {
+  padding: 1.4vh var(--tv-safe-x) 1vh;
+}
+
+html.tv-mode body.is-mobile .mp-section-title {
+  font-size: 24px;
+  font-weight: 750;
+}
+
+html.tv-mode body.is-mobile .mp-section-more {
+  font-size: 16px;
+}
+
+html.tv-mode body.is-mobile .mp-chipbar {
+  padding: 0.6vh var(--tv-safe-x) 1.2vh;
+  gap: 10px;
+}
+
+html.tv-mode body.is-mobile .mp-chip {
+  height: 46px;
+  padding: 0 22px;
+  font-size: 16px;
+  border-radius: 23px;
+}
+
+html.tv-mode body.is-mobile .mp-bottom-space {
+  height: 4vh;
+}
+
+/* ==================== 卡片 / 列表 ==================== */
+
+html.tv-mode body.is-mobile .mp-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 20px;
+  padding: 0 var(--tv-safe-x);
+}
+
+html.tv-mode body.is-mobile .mp-imgcard .name {
+  font-size: 16px;
+  margin-top: 10px;
+}
+
+html.tv-mode body.is-mobile .mp-imgcard .sub {
+  font-size: 13px;
+}
+
+html.tv-mode body.is-mobile .mp-list:not(.setting-list):not(.color-list) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+  row-gap: 4px;
+  padding: 0 var(--tv-safe-x);
+}
+
+html.tv-mode body.is-mobile .song-row {
+  min-height: 72px;
+  padding: 10px 14px;
+  border-radius: 18px;
+}
+
+html.tv-mode body.is-mobile .song-row .row-title {
+  font-size: 17px;
+}
+
+html.tv-mode body.is-mobile .song-row .row-sub {
+  font-size: 13.5px;
+}
+
+html.tv-mode body.is-mobile .song-row .row-cover {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+}
+
+html.tv-mode body.is-mobile .mp-cell-group {
+  margin: 1.6vh var(--tv-safe-x);
+}
+
+html.tv-mode body.is-mobile .mp-cell {
+  min-height: 72px;
+  padding: 14px 22px;
+}
+
+html.tv-mode body.is-mobile .mp-cell .cell-title {
+  font-size: 18px;
+}
+
+html.tv-mode body.is-mobile .mp-cell .cell-sub {
+  font-size: 14px;
+}
+
+html.tv-mode body.is-mobile .mp-cell .cell-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  font-size: 22px;
+}
+
+html.tv-mode body.is-mobile .mp-btn-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+}
+
+/* ==================== 播放页 ==================== */
+
+html.tv-mode body.is-mobile .player-page .page-body {
+  max-width: 1180px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+html.tv-mode body.is-mobile .player-page .topbar {
+  padding: 2vh 3vw;
+}
+
+html.tv-mode body.is-mobile .player-page .top-close {
+  width: 52px;
+  height: 52px;
+  font-size: 26px;
+}
+
+/* ==================== 弹层 / 弹窗 ==================== */
+
+html.tv-mode body.is-mobile .asheet-panel {
+  max-width: 860px;
+}
+
+html.tv-mode body.is-mobile .adlg-card {
+  max-width: 620px;
+}
+
+html.tv-mode body.is-mobile .adlg-title {
+  font-size: 24px;
+}
+
+html.tv-mode body.is-mobile .adlg-message {
+  font-size: 18px;
+}
+
+html.tv-mode body.is-mobile .adlg-btn {
+  height: 56px;
+  font-size: 18px;
+  border-radius: 18px;
+}
+
+html.tv-mode body.is-mobile .adlg-action {
+  min-height: 64px;
+  border-radius: 18px;
+}
+
+html.tv-mode body.is-mobile .adlg-action-label {
+  font-size: 18px;
+}
+
+/* ==================== 侧栏 ==================== */
+
+html.tv-mode body.is-mobile .tv-rail {
+  width: calc(150px + var(--sal, 0px));
+}
+
+html.tv-mode body.is-mobile .tvr-item {
+  height: 68px;
+}
+
+html.tv-mode body.is-mobile .tvr-label {
+  font-size: 15px;
+}
+
+/* ==================== 电视左侧导航坞 ====================
+   与手机横屏共用 LandscapeDock 的结构，只在电视上放大到 10-foot 可点尺寸。 */
+html.tv-mode body.is-mobile .tv-layout .lsd {
+  --lsd-btn: clamp(28px, calc((100vh - 235px) / 6), 62px);
+  width: calc(96px + var(--sal, 0px));
+  padding: 14px 12px calc(28px + var(--sab, 0px)) calc(12px + var(--sal, 0px));
+  gap: 8px;
+}
+
+html.tv-mode body.is-mobile .tv-layout .lsd-nav {
+  gap: 6px;
+  padding: 8px 6px;
+}
+
+html.tv-mode body.is-mobile .tv-layout .lsd-cover {
+  width: 54px;
+  height: 54px;
+}
+
+html.tv-mode body.is-mobile .tv-layout .lsd-item.tv-focused {
+  transform: scale(1.08);
+  box-shadow:
+    0 0 0 3px var(--mp-primary, #2c8efd),
+    0 0 0 8px color-mix(in srgb, var(--mp-primary, #2c8efd) 22%, transparent) !important;
+}
+
+/* 电视上黑胶首页内容也按 10-foot 放大一档，结构与手机横屏一致 */
+html.tv-mode body.is-mobile .tv-layout .demo-home--land .home-head {
+  padding-top: 10px;
+}
+
+/* ==================== 电视首页 ==================== */
+
+html.tv-mode body.is-mobile .mp-home-hero {
+  padding: 1.6vh var(--tv-safe-x);
+}
+
+html.tv-mode body.is-mobile .mp-home-actions {
+  gap: 18px;
+}
+
+/* 横屏（电视）内容不需要底部悬浮栏留白 */
+html.tv-mode body.is-mobile .mp-bottom-space {
+  height: 24px;
+}
+
+/* 触屏专属控件在电视上隐藏 */
+html.tv-mode body.is-mobile .mp-pull-hint,
+html.tv-mode body.is-mobile .mp-touch-only {
+  display: none !important;
+}
+
+/* 播放页图标按钮：焦点框用圆角矩形，避免出现蓝色方框 */
+html.tv-mode body.is-mobile .player-page .ctrl-btn {
+  border-radius: 20px;
+}
+
+html.tv-mode body.is-mobile .player-page .ctrl-btn.play {
+  border-radius: 50%;
+}
+
+html.tv-mode body.is-mobile .player-page .top-close {
+  border-radius: 50%;
+}
+
+/* 歌曲行单列：电视上标题/歌手优先完整可读，卡片网格仍保持两列 */
+html.tv-mode body.is-mobile .mp-list:has(> .song-row):not(.setting-list):not(.color-list) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 黑胶首页：整卡焦点不缩放，避免超出电视安全区 */
+html.tv-mode body.is-mobile .daily-card.tv-focused {
+  transform: none;
+}
+
+/* 热搜文字按钮的焦点框贴合文字，不要变成生硬的大方框 */
+html.tv-mode body.is-mobile .chart-first.tv-focused,
+html.tv-mode body.is-mobile .chart-track-btn.tv-focused {
+  transform: none;
+  box-shadow:
+    0 0 0 2px var(--mp-primary, #2c8efd),
+    0 0 0 6px color-mix(in srgb, var(--mp-primary, #2c8efd) 22%, transparent) !important;
+}
+
+/* 热搜整卡在电视上作为一个可落焦单元，避免方向键从唱片直接跳到快捷入口 */
+html.tv-mode body.is-mobile .chart-card.tv-focused {
+  transform: none;
+  box-shadow:
+    0 0 0 3px var(--mp-primary, #2c8efd),
+    0 0 0 9px color-mix(in srgb, var(--mp-primary, #2c8efd) 22%, transparent) !important;
+}
+
+/* 黑胶首页歌单卡：横向轨道会裁掉外发光，用内描边保证电视焦点清晰 */
+html.tv-mode body.is-mobile .playlist-card.tv-focused {
+  transform: none;
+  box-shadow: 0 12px 30px -16px rgba(0, 0, 0, 0.65) !important;
+}
+
+/* 唱片封面是 <img>，会盖住父级的 inset 阴影；用最上层伪元素描边保证焦点可见 */
+html.tv-mode body.is-mobile .playlist-card.tv-focused::after {
+  content: '';
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  border: 3px solid var(--mp-primary, #2c8efd);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--mp-primary, #2c8efd) 22%, transparent);
+  pointer-events: none;
 }

@@ -11,7 +11,7 @@ const router = useRouter()
   <div class="mp-page">
     <div class="mp-header mp-rise">
       <div class="header-row">
-        <button class="back-btn" aria-label="返回" @click="router.back()">
+        <button class="back-btn" aria-label="返回" data-tv-initial="true" @click="router.back()">
           <i class="mgc_arrow_left_line"></i>
         </button>
         <div class="mp-title">设置</div>
@@ -44,7 +44,10 @@ const router = useRouter()
         </div>
 
         <div class="version mp-rise" :style="{ '--mp-rise-delay': `${0.05 + groups.length * 0.06}s` }">
-          SuchMusic for Android · v0.2.0
+          SuchMusic for Android · v1.6.1
+        </div>
+        <div class="version-base mp-rise" :style="{ '--mp-rise-delay': `${0.08 + groups.length * 0.06}s` }">
+          基于 SuchMusic PC v1.4.0
         </div>
         <div class="mp-bottom-space"></div>
       </div>
@@ -86,7 +89,15 @@ const router = useRouter()
   text-align: center;
   color: var(--mp-text-3);
   font-size: var(--mp-font-caption);
-  padding: 28px 0 10px;
+  padding: 28px 0 3px;
+}
+
+.version-base {
+  text-align: center;
+  color: var(--mp-text-3);
+  font-size: var(--mp-font-caption);
+  padding: 0 0 12px;
+  opacity: 0.82;
 }
 
 /* 横屏：列表限宽居中，避免在大屏上过度拉伸 */

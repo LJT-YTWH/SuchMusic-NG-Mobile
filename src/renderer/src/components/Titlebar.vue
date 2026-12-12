@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { NText } from 'naive-ui'
 const appName = ref('Such PC')
 
 //当前窗口尺寸的类型

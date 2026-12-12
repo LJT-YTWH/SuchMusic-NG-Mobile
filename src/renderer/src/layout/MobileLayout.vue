@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { App } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
@@ -8,28 +8,68 @@ import PlayerDock from '../mobile/components/PlayerDock.vue'
 import LandscapeDock from '../mobile/components/LandscapeDock.vue'
 import { useLandscape } from '../mobile/composables/useLandscape'
 import { usePlayerStore } from '../stores/playerStore'
+import { useSettingsStore } from '../stores/settingsStore'
+import { focusTvAny, notifyTvRouteChange, tvState } from '../mobile/tv/remoteControl'
+import { appDialog } from '../ui/dialog/service'
 import '../mobile/theme.css'
 
 const route = useRoute()
 const router = useRouter()
 const player = usePlayerStore()
+const settings = useSettingsStore()
+
+// 黑胶风格只影响首页；底栏 / 横屏侧栏始终复用经典布局
+const uiStyle = computed<'classic' | 'demo'>(() =>
+  settings.appearance.uiStyle === 'demo' ? 'demo' : 'classic'
+)
 
 const onOpenSettings = (e: Event): void => {
   const section = (e as CustomEvent<{ section?: string }>).detail?.section
-  // 设置页是路由页，层级低于播放页覆盖层：跳转前先收起播放页，避免遮挡
   if (player.isPlayerPageShown) player.setPlayerPageShown(false)
   router.push(section ? `/settings/${section}` : '/settings')
 }
 
+const onTvNavigate = (e: Event): void => {
+  const path = (e as CustomEvent<string>).detail
+  if (typeof path === 'string' && path.startsWith('/')) router.push(path)
+}
+
+/**
+ * 电视返回键（原生 MainActivity 转发 mobile:back）：
+ * 弹窗 / 弹层 / 播放页各自先消费；没人消费时这里负责路由后退，首页则确认退出。
+ */
+const onTvBack = (event: Event): void => {
+  if (!tvState.active) return
+  if (player.isPlayerPageShown) return
+  if (document.querySelector('[data-tv-layer="sheet"], [data-tv-layer="dialog"]')) return
+  event.preventDefault()
+  if (route.name && route.name !== 'home') {
+    router.back()
+    return
+  }
+  void appDialog
+    .confirm('要退出 SuchMusic 吗？', {
+      title: '退出应用',
+      confirmText: '退出',
+      cancelText: '继续听歌'
+    })
+    .then((exit) => {
+      if (exit) void App.exitApp()
+    })
+}
+
+let removeBackListener: (() => void) | null = null
+
 onMounted(() => {
   document.body.classList.add('is-mobile')
-  // 接管 open-settings 事件：移动端一律路由到自研设置页（不再弹出桌面设置弹窗）
   window.addEventListener('open-settings', onOpenSettings)
+  window.addEventListener('tv:navigate', onTvNavigate)
+  window.addEventListener('mobile:back', onTvBack)
 
-  // 安卓返回键 / 侧边返回手势：播放页优先收起，其次路由后退，首页则最小化保持后台播放
+  // 安卓返回键 / 侧边返回手势：播放页优先收起，其次路由后退，首页则最小化保持后台播放；
+  // 电视首页再按返回时先确认退出，避免误触直接退出应用。
   if (Capacitor.isNativePlatform()) {
-    void App.addListener('backButton', () => {
-      // 先让页面内的浮层（横屏音乐控制胶囊等）自行处理：调用 preventDefault 表示已消费
+    void App.addListener('backButton', async () => {
       const consumed = !window.dispatchEvent(new CustomEvent('mobile:back', { cancelable: true }))
       if (consumed) return
       if (player.isPlayerPageShown) {
@@ -40,23 +80,58 @@ onMounted(() => {
         router.back()
         return
       }
+      if (tvState.active) {
+        const exit = await appDialog.confirm('要退出 SuchMusic 吗？', {
+          title: '退出应用',
+          confirmText: '退出',
+          cancelText: '继续听歌'
+        })
+        if (exit) void App.exitApp()
+        return
+      }
       void App.minimizeApp()
+    }).then((handle) => {
+      removeBackListener = () => void handle.remove()
     })
   }
 })
 
+onBeforeUnmount(() => {
+  window.removeEventListener('open-settings', onOpenSettings)
+  window.removeEventListener('tv:navigate', onTvNavigate)
+  window.removeEventListener('mobile:back', onTvBack)
+  removeBackListener?.()
+})
+
+// 路由切换后重新给遥控器落焦
+watch(
+  () => route.fullPath,
+  () => notifyTvRouteChange()
+)
+
+// 播放页打开/关闭后也可能需要重新落焦
+watch(
+  () => player.isPlayerPageShown,
+  (shown) => {
+    if (shown) {
+      notifyTvRouteChange()
+    } else {
+      // 关闭播放页后回到刚才浏览的内容，而不是把焦点丢回侧栏
+      notifyTvRouteChange()
+      focusTvAny(['.daily-card', '.mp-song-row', '.pl-card', '.home-head'], 680)
+    }
+  }
+)
+
 // 沉浸式页面（歌单详情、设置子页）隐藏底栏，内容全屏
-// 本地歌单详情与在线歌单详情保持一致的全屏排版（否则会多叠一层状态栏安全区）
 const immersiveRoutes = ['online-playlist', 'playlist-detail', 'settings-section']
 const isImmersive = computed(() => immersiveRoutes.includes(route.name as string))
 
-// 竖屏用「毛玻璃胶囊 + 中央封面」的底栏；
-// 横屏用同款图标胶囊侧栏 + 独立圆形封面（点击从右侧滑出音乐控制条）
 const { isLandscape } = useLandscape()
 </script>
 
 <template>
-  <div class="mobile-layout">
+  <div class="mobile-layout" :class="[`ui-${uiStyle}`, { 'tv-layout': tvState.active }]">
     <div class="mobile-content" :class="{ immersive: isImmersive }">
       <router-view v-slot="{ Component }">
         <transition name="page-fade" mode="out-in">
@@ -68,11 +143,12 @@ const { isLandscape } = useLandscape()
     <!-- 桌面 PlayerBar 在移动端仅提供播放逻辑与播放页，不渲染 UI -->
     <PlayerBar />
 
-    <!-- 竖屏：毛玻璃胶囊底栏（中央封面可展开音乐控制面板） -->
-    <PlayerDock v-if="!isImmersive && !isLandscape" />
-
-    <!-- 横屏：左侧图标胶囊导航坞 + 独立圆形封面（点击自左向右展开音乐控制胶囊） -->
-    <LandscapeDock v-if="!isImmersive && isLandscape" />
+    <template v-if="!isImmersive">
+      <!-- 横屏（含电视）：统一使用手机横屏的左侧图标导航坞；
+           竖屏使用经典胶囊底栏。电视不再单独展开一整列文字侧栏。 -->
+      <LandscapeDock v-if="isLandscape" />
+      <PlayerDock v-else />
+    </template>
   </div>
 </template>
 
@@ -94,7 +170,8 @@ const { isLandscape } = useLandscape()
   flex-direction: column;
   min-height: 0;
   /* 避让状态栏（edge-to-edge） */
-  padding-top: var(--sat, 24px);
+  /* 至少避让 24px：WebView 重载后原生注入的 --safe-area-inset-top 可能暂时丢失 */
+  padding-top: max(24px, var(--sat, 0px));
 }
 
 /* 沉浸式页面不避让状态栏（自带头部处理） */
@@ -131,5 +208,19 @@ const { isLandscape } = useLandscape()
   .mobile-content.immersive {
     padding-top: 0;
   }
+}
+
+/* ============ 电视：10-foot 安全边距 ============ */
+.tv-layout {
+  flex-direction: row;
+}
+
+.tv-layout .mobile-content {
+  order: 2;
+  padding-top: 0;
+}
+
+.tv-layout .mobile-content.immersive {
+  padding-top: 0;
 }
 </style>

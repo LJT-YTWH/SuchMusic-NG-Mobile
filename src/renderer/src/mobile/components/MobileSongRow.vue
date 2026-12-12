@@ -148,6 +148,12 @@ function onClick(event: MouseEvent): void {
   font-variant-numeric: tabular-nums;
 }
 
+.row-action:has(.source-tag) {
+  width: auto;
+  min-width: 32px;
+  padding-left: 2px;
+}
+
 .row-action {
   width: 32px;
   height: 32px;

@@ -16,6 +16,7 @@ if (isNativeMobile) {
   // 将 axios 全局切换到原生 HTTP 栈（绕开 WebView CORS）
   patchAxiosForMobile()
   // 沉浸式透明状态栏 + 主题跟随（横屏隐藏状态栏由原生 MainActivity 粘性沉浸实现）
-  void initImmersiveStatusBar()
-  watchThemeForStatusBar()
+  // 先完成透明沉浸初始化，再挂主题观察：否则 setOverlaysWebView 会在最后
+  // 把状态栏图标重置成浅色，造成浅色主题下“白底白字”。
+  void initImmersiveStatusBar().finally(() => watchThemeForStatusBar())
 }

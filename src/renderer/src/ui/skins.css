@@ -1,0 +1,61 @@
+/* ============================================================
+   SuchMusic 1.6.0 皮肤辅助样式
+   - 经典 UI：沿用 theme.css
+   - 黑胶首页：颜色与排版全部封装在 DemoHome.vue，不再污染其他页面
+   这里只保留性能降级与公共留白。
+   ============================================================ */
+
+/* ============================================================
+   轻量性能模式
+   ============================================================ */
+
+html[data-perf='lite'] body.is-mobile .mp-rise {
+  animation-duration: 0.18s;
+}
+
+/* 不要用 * 给所有节点强制 backdrop-filter: none。
+   Android WebView 在大量合成层上会直接白屏/崩溃；只关闭真正带毛玻璃的公共容器。 */
+html[data-perf='lite'] body.is-mobile {
+  --mp-frosted-blur: none;
+}
+
+html[data-perf='lite'] body.is-mobile .mp-frosted {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--mp-bg-elevated);
+}
+
+html[data-perf='lite'] body.is-mobile .mp-page-enter-active,
+html[data-perf='lite'] body.is-mobile .mp-page-leave-active {
+  transition-duration: 0.12s;
+}
+
+/* 黑胶首页的轻量模式降级放在全局样式里，避免 SFC 的 :global() 被编译成 html{display:none} */
+html[data-perf='lite'] body.is-mobile .matte-grain {
+  display: none;
+}
+
+html[data-perf='lite'] body.is-mobile .record-shell.is-spinning .vinyl {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html body.is-mobile *,
+  html body.is-mobile *::before,
+  html body.is-mobile *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ============================================================
+   横屏下的皮肤留白
+   ============================================================ */
+
+@media (orientation: landscape) {
+  html body.is-mobile .mp-bottom-space {
+    height: 28px;
+  }
+}

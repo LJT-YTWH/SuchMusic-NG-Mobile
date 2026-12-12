@@ -4,6 +4,11 @@ import { isNativeMobile } from '../platform'
 
 // 全局 Web Audio 引擎，用于统一管理播放
 class WebAudioEngine {
+  constructor() {
+    // 调试钩子：真机 CDP 下可直接查看直出元素 / AudioContext 状态
+    ;(window as unknown as { __suchAudio?: WebAudioEngine }).__suchAudio = this
+  }
+
   private audioContext: AudioContext | null = null
   private gainNode: GainNode | null = null
   private limiterNode: DynamicsCompressorNode | null = null
@@ -288,6 +293,36 @@ class WebAudioEngine {
   }
 
   // 恢复播放（同时恢复 AudioContext 和播放源）
+  /** 首次用户触摸时解锁音频上下文（Android WebView 的自动播放限制） */
+  async unlock(): Promise<void> {
+    this.ensureContext()
+    if (this.audioContext?.state === 'suspended') {
+      try {
+        await this.audioContext.resume()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  /** 调试：当前播放器内部状态 */
+  debugState(): Record<string, unknown> {
+    const el = this.directElement || this.mediaElement
+    return {
+      context: this.audioContext?.state || 'none',
+      direct: !!this.directElement,
+      media: !!this.mediaElement,
+      currentBuffer: !!this.currentBuffer,
+      src: el?.src?.slice(0, 200) || '',
+      paused: el?.paused,
+      currentTime: el?.currentTime,
+      duration: el?.duration,
+      readyState: el?.readyState,
+      networkState: el?.networkState,
+      error: el?.error ? { code: el.error.code, message: el.error.message } : null
+    }
+  }
+
   async play(): Promise<boolean> {
     this.ensureContext()
     if (this.audioContext?.state === 'suspended') {

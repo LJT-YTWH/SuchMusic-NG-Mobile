@@ -36,7 +36,7 @@ export function mapGmaSong(s: GMASong): PlayerSong {
 export interface NeteaseTrack {
   id: number
   name: string
-  ar?: { name: string }[]
+  ar?: { name?: string }[]
   al?: { name?: string; picUrl?: string }
   dt?: number
 }
@@ -45,7 +45,7 @@ export function mapNeteaseTrack(t: NeteaseTrack): PlayerSong {
   return {
     id: t.id,
     title: t.name,
-    artist: t.ar?.map((a) => a.name).join(' / ') || '未知歌手',
+    artist: t.ar?.map((a) => a.name).filter(Boolean).join(' / ') || '未知歌手',
     album: t.al?.name || '',
     cover: t.al?.picUrl || '',
     durationMs: t.dt || 0,
@@ -79,5 +79,34 @@ export const PLATFORM_META: Record<string, { label: string; color: string }> = {
 }
 
 export function platformLabel(source?: string): string {
+  if (source?.startsWith('v2:')) return source.slice(3).split(':')[0] || '拓展'
   return PLATFORM_META[source || '']?.label || source || ''
+}
+
+/** v2 插件候选 -> PlayerSong（保留 ref，播放时按候选解析直链） */
+export function mapV2Track(t: {
+  id: string
+  title: string
+  artist: string
+  album?: string
+  cover?: string
+  durationMs?: number
+  pluginId: string
+  sourceKey: string
+  sourceName: string
+  ref: Record<string, unknown>
+}): PlayerSong {
+  return {
+    id: `${t.pluginId}:${t.sourceKey}:${t.id}`,
+    title: t.title,
+    artist: t.artist,
+    album: t.album || '',
+    cover: t.cover || '',
+    durationMs: t.durationMs || 0,
+    source: `v2:${t.sourceName}`,
+    sourceSongId: t.id,
+    pluginId: t.pluginId,
+    pluginSourceKey: t.sourceKey,
+    pluginRef: t.ref
+  }
 }

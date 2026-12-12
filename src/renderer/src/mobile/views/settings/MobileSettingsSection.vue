@@ -17,7 +17,7 @@ const title = computed(() => settingsTitles[section.value] || '设置')
 <template>
   <div class="mp-page">
     <div class="nav-bar">
-      <button class="back-btn" @click="router.back()">
+      <button class="back-btn" data-tv-initial="true" @click="router.back()">
         <i class="mgc_arrow_left_line"></i>
       </button>
       <span class="nav-title">{{ title }}</span>

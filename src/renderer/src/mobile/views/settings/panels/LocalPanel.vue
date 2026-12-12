@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { NSpin, NEmpty, useMessage, useDialog } from 'naive-ui'
+import { NSpin, NEmpty, useMessage } from 'naive-ui'
+import { appDialog } from '../../../../ui/dialog/service'
 import { useSettingsStore } from '../../../../stores/settingsStore'
 import { useLocalMusicStore } from '../../../../stores/localMusicStore'
 import {
@@ -26,7 +27,6 @@ const settingsStore = useSettingsStore()
 const localStore = useLocalMusicStore()
 const player = usePlayerStore()
 const message = useMessage()
-const dialog = useDialog()
 
 const cacheInfo = ref<{ dir: string; sizeBytes: number; fileCount: number } | null>(null)
 
@@ -98,21 +98,19 @@ function toggleKaraoke(key: string): void {
   else karaokeChecked.value.push(key)
 }
 
-function deleteSelectedKaraoke(): void {
+async function deleteSelectedKaraoke(): Promise<void> {
   const count = karaokeChecked.value.length
   if (!count) return
-  dialog.warning({
+  const ok = await appDialog.confirm(`将删除所选 ${count} 首歌曲的逐字歌词文件，确定继续吗？`, {
     title: '删除逐字歌词',
-    content: `将删除所选 ${count} 首歌曲的逐字歌词文件，确定继续吗？`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      const n = await deleteKaraokeEntries([...karaokeChecked.value])
-      karaokeChecked.value = []
-      await refreshKaraoke()
-      message.success(`已删除 ${n} 首歌曲的逐字歌词`)
-    }
+    confirmText: '删除',
+    danger: true
   })
+  if (!ok) return
+  const n = await deleteKaraokeEntries([...karaokeChecked.value])
+  karaokeChecked.value = []
+  await refreshKaraoke()
+  message.success(`已删除 ${n} 首歌曲的逐字歌词`)
 }
 
 const formatDate = (ts: number): string => {
@@ -143,40 +141,37 @@ function toggleAiLyric(key: string): void {
   else aiLyricChecked.value.push(key)
 }
 
-function deleteSelectedAiLyrics(): void {
+async function deleteSelectedAiLyrics(): Promise<void> {
   const count = aiLyricChecked.value.length
   if (!count) return
-  dialog.warning({
-    title: '删除 AI 翻译歌词',
-    content: `将删除所选 ${count} 首歌曲的 AI 翻译文件，并移除已写入逐字歌词中的 AI 译文，确定继续吗？`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      const selected = aiLyricList.value.filter((e) => aiLyricChecked.value.includes(e.key))
-      for (const entry of selected) {
-        const res = await clearAiLyricByEntry(entry)
-        const cur = player.currentSong
-        if (!cur) continue
-        // 当前正在播放这首歌：同步移除界面上的译文
-        if (res.karaokeContent && res.filePath && cur.filePath === res.filePath) {
-          player.setLyrics(res.karaokeContent)
-          syncAppliedKaraokeContent(cur.id, res.karaokeContent)
-        } else if (
-          aiSongKeyOf(cur) === entry.songKey &&
-          cur.lyrics &&
-          !isKaraokeContent(cur.lyrics)
-        ) {
-          const cleaned = removeTranslationsFromLrc(cur.lyrics)
-          player.setLyrics(cleaned)
-          syncAppliedKaraokeContent(cur.id, cleaned)
-        }
-      }
-      const n = selected.length
-      aiLyricChecked.value = []
-      await refreshAiLyrics()
-      message.success(`已删除 ${n} 首歌曲的 AI 翻译`)
+  const ok = await appDialog.confirm(
+    `将删除所选 ${count} 首歌曲的 AI 翻译文件，并移除已写入逐字歌词中的 AI 译文，确定继续吗？`,
+    { title: '删除 AI 翻译歌词', confirmText: '删除', danger: true }
+  )
+  if (!ok) return
+  const selected = aiLyricList.value.filter((e) => aiLyricChecked.value.includes(e.key))
+  for (const entry of selected) {
+    const res = await clearAiLyricByEntry(entry)
+    const cur = player.currentSong
+    if (!cur) continue
+    // 当前正在播放这首歌：同步移除界面上的译文
+    if (res.karaokeContent && res.filePath && cur.filePath === res.filePath) {
+      player.setLyrics(res.karaokeContent)
+      syncAppliedKaraokeContent(cur.id, res.karaokeContent)
+    } else if (
+      aiSongKeyOf(cur) === entry.songKey &&
+      cur.lyrics &&
+      !isKaraokeContent(cur.lyrics)
+    ) {
+      const cleaned = removeTranslationsFromLrc(cur.lyrics)
+      player.setLyrics(cleaned)
+      syncAppliedKaraokeContent(cur.id, cleaned)
     }
-  })
+  }
+  const n = selected.length
+  aiLyricChecked.value = []
+  await refreshAiLyrics()
+  message.success(`已删除 ${n} 首歌曲的 AI 翻译`)
 }
 
 onMounted(() => {
