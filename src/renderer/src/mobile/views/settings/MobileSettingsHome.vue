@@ -44,7 +44,7 @@ const router = useRouter()
         </div>
 
         <div class="version mp-rise" :style="{ '--mp-rise-delay': `${0.05 + groups.length * 0.06}s` }">
-          SuchMusic for Android · v1.6.1
+          SuchMusic for Android · v1.6.2
         </div>
         <div class="version-base mp-rise" :style="{ '--mp-rise-delay': `${0.08 + groups.length * 0.06}s` }">
           基于 SuchMusic PC v1.4.0

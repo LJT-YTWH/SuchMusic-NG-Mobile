@@ -113,7 +113,7 @@ const openPlaylist = (id: number): void => {
             @click="openPlaylist(item.id)"
           >
             <div class="pl-cover">
-              <MobileCover :src="item.coverImgUrl" radius="0" />
+              <MobileCover :src="item.coverImgUrl" :size="128" radius="0" />
               <span v-if="item.playCount" class="pl-badge">
                 <i class="mgc_play_line"></i>{{ formatPlayCount(item.playCount) }}
               </span>
@@ -143,7 +143,7 @@ const openPlaylist = (id: number): void => {
             @click="openPlaylist(item.id)"
           >
             <div class="pl-cover">
-              <MobileCover :src="item.coverImgUrl" radius="0" />
+              <MobileCover :src="item.coverImgUrl" :size="128" radius="0" />
               <span v-if="item.updateFrequency" class="pl-badge pl-badge-bl">{{ item.updateFrequency }}</span>
             </div>
             <div class="pl-name">{{ item.name }}</div>
@@ -203,7 +203,7 @@ const openPlaylist = (id: number): void => {
             @click="openPlaylist(item.id)"
           >
             <div class="pl-cover">
-              <MobileCover :src="item.coverImgUrl" radius="0" />
+              <MobileCover :src="item.coverImgUrl" :size="128" radius="0" />
               <span v-if="item.playCount" class="pl-badge">
                 <i class="mgc_play_line"></i>{{ formatPlayCount(item.playCount) }}
               </span>
@@ -233,7 +233,7 @@ const openPlaylist = (id: number): void => {
             @click="openPlaylist(item.id)"
           >
             <div class="pl-cover">
-              <MobileCover :src="item.coverImgUrl" radius="0" />
+              <MobileCover :src="item.coverImgUrl" :size="128" radius="0" />
               <span v-if="item.updateFrequency" class="pl-badge pl-badge-bl">{{ item.updateFrequency }}</span>
             </div>
             <div class="pl-name">{{ item.name }}</div>
@@ -342,6 +342,8 @@ const openPlaylist = (id: number): void => {
   overflow: hidden;
   aspect-ratio: 1;
   background: var(--mp-fill);
+  content-visibility: auto;
+  contain-intrinsic-size: 128px 128px;
 }
 
 .pl-badge {
@@ -353,8 +355,7 @@ const openPlaylist = (id: number): void => {
   gap: 3px;
   padding: 3px 8px;
   border-radius: var(--mp-r-pill);
-  background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(8px);
+  background: rgba(0, 0, 0, 0.46);
   color: #fff;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;

@@ -1,5 +1,6 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { useSettingsStore } from '../../stores/settingsStore'
+import { perfLite } from '../../ui/useUiSkin'
 
 /**
  * 长列表虚拟滚动（移动端）
@@ -37,7 +38,9 @@ export function useVirtualRows<T>(options: {
 
   const rowHeight = options.rowHeight ?? 61
   const threshold = options.threshold ?? 120
-  const overscan = options.overscan ?? 8
+  const baseOverscan = options.overscan ?? 8
+  // 省电轻量模式减少屏幕外渲染行，降低内存与合成开销
+  const overscan = computed(() => (perfLite.value ? Math.min(4, baseOverscan) : baseOverscan))
   const columns = options.columns ?? ref(1)
 
   const enabled = computed(
@@ -47,14 +50,14 @@ export function useVirtualRows<T>(options: {
   const totalRows = computed(() => Math.ceil(options.items.value.length / columns.value))
 
   const startRow = computed(() =>
-    enabled.value ? Math.max(0, Math.floor(scrollTop.value / rowHeight) - overscan) : 0
+    enabled.value ? Math.max(0, Math.floor(scrollTop.value / rowHeight) - overscan.value) : 0
   )
 
   const endRow = computed(() => {
     if (!enabled.value) return totalRows.value
     return Math.min(
       totalRows.value,
-      Math.ceil((scrollTop.value + viewport.value) / rowHeight) + overscan
+      Math.ceil((scrollTop.value + viewport.value) / rowHeight) + overscan.value
     )
   })
 

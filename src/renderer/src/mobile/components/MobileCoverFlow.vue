@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { rememberMorphOrigin } from '../composables/useMorphOrigin'
 import { preloadCovers } from '../utils/coverCache'
+import { coverUrlAtPx, coverSizeBucket } from '../utils/imageUrl'
 
 export interface CoverFlowItem {
   id: string | number
@@ -34,6 +35,23 @@ const flowEl = ref<HTMLElement | null>(null)
 const scrubEl = ref<HTMLElement | null>(null)
 const thumbEl = ref<HTMLElement | null>(null)
 const failed = ref<Record<string, boolean>>({})
+const coverRequestPx = ref(
+  (() => {
+    try {
+      const css = Math.max(
+        112,
+        Math.min(320, Math.min(window.innerHeight * 0.5, window.innerWidth * 0.28))
+      )
+      return coverSizeBucket(css * Math.min(window.devicePixelRatio || 2, 3))
+    } catch {
+      return 512
+    }
+  })()
+)
+
+function artSrc(cover?: string): string {
+  return cover ? coverUrlAtPx(cover, coverRequestPx.value) : ''
+}
 
 const activeIndex = ref(0)
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -84,7 +102,7 @@ const state = {
    这里按中心索引维护一个滑动窗口，窗口外直接不渲染。 */
 const range = ref(5)
 const winStart = ref(0)
-const winSize = computed(() => range.value * 2 + 5)
+const winSize = computed(() => range.value * 2 + 13)
 
 const windowItems = computed(() => {
   const start = Math.min(Math.max(0, winStart.value), Math.max(0, props.items.length - 1))
@@ -140,11 +158,15 @@ function measure(): void {
   if (flowEl.value) {
     flowEl.value.style.perspective = `${(state.width * CFG.perspective).toFixed(1)}px`
   }
+  // 请求分辨率跟随封面实际显示尺寸（DPR 取档），避免整张 1000px 原图解码进显存
+  const dpr = Math.min(window.devicePixelRatio || 2, 3)
+  coverRequestPx.value = coverSizeBucket(state.width * dpr)
   const stageW = stageEl.value?.clientWidth || window.innerWidth || 360
   const half = stageW / 2
+  // 只把真正可能进入视口的卡片设为 visible（卡片偏转到最大角度时投影宽度只剩约 1/4）
   range.value = Math.max(
     3,
-    Math.min(CFG.maxRange, Math.ceil((half + state.width * 0.72) / state.gapPx) + 1)
+    Math.min(CFG.maxRange, Math.ceil((half + state.width * 0.25) / state.gapPx))
   )
   syncWindow(true)
 }
@@ -162,7 +184,9 @@ function syncWindow(force = false): void {
   const size = winSize.value
   const center = Math.round(state.pos)
   const start = winStart.value
-  if (force || center - start < 2 || center - start > size - 3) {
+  const r = range.value
+  // 留出更宽的缓冲带：窗口只在必要时平移，避免拖动中频繁增删 DOM 造成掉帧
+  if (force || center - start < r + 2 || center - start > size - r - 3) {
     const next = Math.max(
       0,
       Math.min(center - range.value - 2, Math.max(0, props.items.length - size))
@@ -531,7 +555,7 @@ function prefetchAround(index: number): void {
   const start = Math.max(0, index - 4)
   const end = Math.min(props.items.length, index + 5)
   preloadCovers(
-    props.items.slice(start, end).map((it) => it.cover),
+    props.items.slice(start, end).map((it) => artSrc(it.cover)),
     10
   )
 }
@@ -668,7 +692,7 @@ onBeforeUnmount(() => {
             <img
               v-if="entry.item.cover && !failed[String(entry.item.id)]"
               class="cf-art"
-              :src="entry.item.cover"
+              :src="artSrc(entry.item.cover)"
               alt=""
               loading="eager"
               decoding="async"

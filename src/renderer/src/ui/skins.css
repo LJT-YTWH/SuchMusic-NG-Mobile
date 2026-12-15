@@ -10,7 +10,7 @@
    ============================================================ */
 
 html[data-perf='lite'] body.is-mobile .mp-rise {
-  animation-duration: 0.18s;
+  animation: none !important;
 }
 
 /* 不要用 * 给所有节点强制 backdrop-filter: none。
@@ -37,6 +37,42 @@ html[data-perf='lite'] body.is-mobile .matte-grain {
 
 html[data-perf='lite'] body.is-mobile .record-shell.is-spinning .vinyl {
   animation: none;
+  will-change: auto;
+}
+
+/* 1.6.2 省电模式进一步裁剪：去掉装饰性重效果与运行期模糊/动画，把算力留给滚动与播放 */
+html[data-perf='lite'] body.is-mobile .playlist-title-bg {
+  display: none;
+}
+html[data-perf='lite'] body.is-mobile .daily-card::after,
+html[data-perf='lite'] body.is-mobile .record-shell::after {
+  display: none;
+}
+html[data-perf='lite'] body.is-mobile .card,
+html[data-perf='lite'] body.is-mobile .card:active,
+html[data-perf='lite'] body.is-mobile .playlist-card > img {
+  transition: none !important;
+}
+html[data-perf='lite'] body.is-mobile .card:active {
+  transform: none !important;
+}
+html[data-perf='lite'] body.is-mobile .bg-cover,
+html[data-perf='lite'] body.is-mobile .header-bg {
+  filter: none !important;
+  -webkit-filter: none !important;
+}
+html[data-perf='lite'] body.is-mobile .lyric-line.is-blurred {
+  filter: none !important;
+}
+html[data-perf='lite'] body.is-mobile .mq-inner {
+  animation: none !important;
+}
+html[data-perf='lite'] body.is-mobile .ring-progress {
+  transition: none !important;
+}
+html[data-perf='lite'] body.is-mobile .mp-page-enter-active,
+html[data-perf='lite'] body.is-mobile .mp-page-leave-active {
+  transition-duration: 0.01s !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

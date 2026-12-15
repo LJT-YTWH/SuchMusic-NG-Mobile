@@ -4,6 +4,7 @@ import { NSpin, NEmpty, NSwitch, useMessage } from 'naive-ui'
 import { appDialog } from '../../ui/dialog/service'
 import { Filesystem, Encoding } from '@capacitor/filesystem'
 import { usePlayerStore } from '../../stores/playerStore'
+import { blurCoverUrl } from '../utils/imageUrl'
 import { usePlaylistStore, type PlaylistTrack } from '../../stores/playlistStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { webAudioEngine } from '../../audio/audio-engine'
@@ -113,6 +114,8 @@ const close = (): void => {
 
 const song = computed(() => player.currentSong)
 const coverUrl = computed(() => song.value?.cover || defaultCover)
+// 背景只做大幅高斯模糊，用极小封面放大即可，省掉解码整张原图与显存
+const bgCoverUrl = computed(() => blurCoverUrl(coverUrl.value))
 
 // ==================== 播放控制 ====================
 
@@ -261,8 +264,7 @@ const lyricVars = computed(() => {
     '--lyric-font-size': `${ld.fontSize}px`,
     '--lyric-font-weight': ld.bold ? '700' : '400',
     '--lyric-line-height': String(ld.lineHeight),
-    '--lyric-dim-opacity': String(ld.dimOpacity),
-    '--lyric-blur': ld.blurInactive ? '2px' : '0px'
+    '--lyric-dim-opacity': String(ld.dimOpacity)
   }
   if (ld.color) vars['--lyric-color'] = ld.color
   if (ld.activeColor) vars['--lyric-active-color'] = ld.activeColor
@@ -344,6 +346,7 @@ const activeIdx = ref(-1)
 const pageIndex = ref(0) // 0=封面 1=歌词
 
 let rafId = 0
+let wakeTimer = 0
 let posTs = performance.now()
 let smoothY = 0
 let manualUntil = 0 // 手动浏览歌词的截止时间
@@ -354,6 +357,20 @@ watch(
   () => player.positionMs,
   () => {
     posTs = performance.now()
+    if (!engineRunning) return
+    if (lyricsActiveNow()) {
+      wakeLyricEngine()
+    } else {
+      coverPageTick()
+    }
+  }
+)
+
+// 播放/暂停、页面切换、转屏、手动拖动结束后按需唤醒
+watch(
+  () => [player.isPlaying, pageIndex.value, transitioning.value, isLandscape.value] as const,
+  () => {
+    if (engineRunning) wakeLyricEngine()
   }
 )
 
@@ -364,6 +381,28 @@ function estTimeSec(): number {
     t += (performance.now() - posTs) / 1000
   }
   return t
+}
+
+function findActiveLine(t: number): number {
+  const lines = lyricLines.value
+  let idx = -1
+  let lo = 0
+  let hi = lines.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (lines[mid].time <= t) {
+      idx = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return idx
+}
+
+/** 当前歌词是否处于可见状态（横屏常驻右侧；竖屏仅歌词页或横向切换动画中） */
+function lyricsActiveNow(): boolean {
+  return isLandscape.value || pageIndex.value === 1 || transitioning.value
 }
 
 // ---- 行位置缓存 ----
@@ -454,29 +493,34 @@ function updateWordHighlight(t: number): void {
   }
 }
 
+/** 封面页（歌词不可见）低帧率同步：只更新迷你歌词与目标位置，不跑 rAF、不做逐词高亮 */
+function coverPageTick(): void {
+  const idx = findActiveLine(estTimeSec())
+  if (idx !== activeIdx.value) activeIdx.value = idx
+  const inner = lyricInnerRef.value
+  if (inner && performance.now() > manualUntil) {
+    const target = Math.max(lyricTargetY(), 0)
+    smoothY = target
+    if (!(Math.abs(smoothY - lastWrittenY) <= 0.05)) {
+      inner.style.transform = `translate3d(0, ${(-smoothY).toFixed(2)}px, 0)`
+      lastWrittenY = smoothY
+    }
+  }
+}
+
 function lyricEngineFrame(): void {
-  if (!engineRunning) return
+  rafId = 0
+  if (!engineRunning || !lyricsActiveNow()) return
 
   // 1. 用外推时间计算活跃行（二分查找，避免每帧线性扫描歌词数组）
   const t = estTimeSec()
-  const lines = lyricLines.value
-  let idx = -1
-  let lo = 0
-  let hi = lines.length - 1
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1
-    if (lines[mid].time <= t) {
-      idx = mid
-      lo = mid + 1
-    } else {
-      hi = mid - 1
-    }
-  }
+  const idx = findActiveLine(t)
   if (idx !== activeIdx.value) activeIdx.value = idx
   updateWordHighlight(t)
 
   // 2. 连续插值滚动（非手动浏览时）——只写 transform，不读布局
   const inner = lyricInnerRef.value
+  let needsSmooth = false
   if (inner && performance.now() > manualUntil) {
     const target = Math.max(lyricTargetY(), 0)
     smoothY += (target - smoothY) * 0.085
@@ -485,9 +529,35 @@ function lyricEngineFrame(): void {
       inner.style.transform = `translate3d(0, ${(-smoothY).toFixed(2)}px, 0)`
       lastWrittenY = smoothY
     }
+    needsSmooth = Math.abs(target - smoothY) > 0.05
+  } else if (inner) {
+    needsSmooth = true
   }
 
-  rafId = requestAnimationFrame(lyricEngineFrame)
+  const playing = player.isPlaying && !player.isLoading
+  const busyManual = performance.now() < manualUntil
+  // 暂停且滚动已稳定时停止 rAF，避免静止时仍每帧空转耗电
+  if (engineRunning && lyricsActiveNow() && (playing || needsSmooth || busyManual)) {
+    rafId = requestAnimationFrame(lyricEngineFrame)
+  }
+}
+
+function wakeLyricEngine(): void {
+  if (!engineRunning) return
+  if (!lyricsActiveNow()) {
+    coverPageTick()
+    return
+  }
+  if (!rafId) rafId = requestAnimationFrame(lyricEngineFrame)
+  if (wakeTimer) clearTimeout(wakeTimer)
+  wakeTimer = 0
+  const remain = manualUntil - performance.now()
+  if (remain > 0) {
+    wakeTimer = window.setTimeout(() => {
+      wakeTimer = 0
+      if (engineRunning) wakeLyricEngine()
+    }, remain + 30)
+  }
 }
 
 function startLyricEngine(): void {
@@ -495,13 +565,19 @@ function startLyricEngine(): void {
   engineRunning = true
   smoothY = 0
   lastWrittenY = Number.NaN
-  void nextTick(measureLyrics)
-  rafId = requestAnimationFrame(lyricEngineFrame)
+  void nextTick(() => {
+    measureLyrics()
+    coverPageTick()
+    wakeLyricEngine()
+  })
 }
 
 function stopLyricEngine(): void {
   engineRunning = false
-  cancelAnimationFrame(rafId)
+  if (rafId) cancelAnimationFrame(rafId)
+  rafId = 0
+  if (wakeTimer) clearTimeout(wakeTimer)
+  wakeTimer = 0
 }
 
 // 歌词行 DOM 变化 / 排版设置变化 → 重新测量行位置
@@ -509,7 +585,10 @@ watch(
   () => [lyricLines.value.length, settingsStore.lyricDisplay.fontSize, settingsStore.lyricDisplay.lineHeight],
   () => {
     if (!engineRunning) return
-    void nextTick(measureLyrics)
+    void nextTick(() => {
+      measureLyrics()
+      wakeLyricEngine()
+    })
   }
 )
 
@@ -519,7 +598,10 @@ watch(lyricStageRef, (el) => {
   lyricObserver?.disconnect()
   lyricObserver = null
   if (el && typeof ResizeObserver !== 'undefined') {
-    lyricObserver = new ResizeObserver(() => measureLyrics())
+    lyricObserver = new ResizeObserver(() => {
+      measureLyrics()
+      if (engineRunning) wakeLyricEngine()
+    })
     lyricObserver.observe(el)
   }
 })
@@ -538,6 +620,13 @@ watch(
     lineHeights = []
     const inner = lyricInnerRef.value
     if (inner) inner.style.transform = 'translate3d(0, 0, 0)'
+    if (engineRunning) {
+      void nextTick(() => {
+        measureLyrics()
+        coverPageTick()
+        wakeLyricEngine()
+      })
+    }
   }
 )
 
@@ -653,6 +742,7 @@ function onTouchMove(e: TouchEvent): void {
       inner.style.transform = `translate3d(0, ${(-smoothY).toFixed(2)}px, 0)`
       lastWrittenY = smoothY
       manualUntil = performance.now() + 2500
+      if (engineRunning) wakeLyricEngine()
     }
   }
 }
@@ -947,6 +1037,28 @@ watch(
   () => song.value?.filePath,
   (fp) => {
     void checkSidecarLrc(fp)
+  },
+  { immediate: true }
+)
+
+// 本地歌词懒加载：扫描元数据时不再读取 .lrc 文件，切到歌曲时再按需读取同目录歌词
+watch(
+  () => [song.value?.id, song.value?.filePath],
+  () => {
+    const cur = song.value
+    const fp = cur?.filePath
+    if (!cur || !fp || cur.lyrics) return
+    const songId = cur.id
+    const ipc = window.electron?.ipcRenderer
+    if (!ipc) return
+    void ipc
+      .invoke('local-music:get-meta', fp, { lyricsOnly: true })
+      .then((res: { lyrics?: string } | undefined) => {
+        if (res?.lyrics && player.currentSong?.id === songId && !player.currentSong.lyrics) {
+          player.setLyrics(res.lyrics)
+        }
+      })
+      .catch(() => undefined)
   },
   { immediate: true }
 )
@@ -1328,7 +1440,7 @@ watch(
     >
       <!-- 背景：封面高斯模糊 + 渐变压暗（图片自身 filter，避免 backdrop-filter 闪烁与掉帧） -->
       <div class="bg-layer">
-        <img :src="coverUrl" class="bg-cover" alt="" />
+        <img :src="bgCoverUrl" class="bg-cover" alt="" decoding="async" />
         <div class="bg-frost"></div>
       </div>
 
@@ -1350,7 +1462,7 @@ watch(
           <div class="stage-track" :style="trackStyle">
             <!-- 封面面板 -->
             <div class="panel cover-panel" :style="lyricVars">
-              <MobileCover :src="song?.cover" class="big-cover" radius="var(--mp-r-lg, 28px)" />
+              <MobileCover :src="song?.cover" :size="360" class="big-cover" radius="var(--mp-r-lg, 28px)" />
               <div class="mini-lyric">
                 <div class="mini-main">{{ miniLyric.main }}</div>
                 <div v-if="miniLyric.sub" class="mini-sub">{{ miniLyric.sub }}</div>
@@ -1370,6 +1482,7 @@ watch(
                     :words="line.words"
                     :active="i === activeIdx"
                     :show-translation="showTranslation"
+                    :blur-inactive="settingsStore.lyricDisplay.blurInactive"
                     @seek="seekToLyric(line)"
                   />
                   <div class="lyric-tail-space"></div>

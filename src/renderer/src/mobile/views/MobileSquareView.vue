@@ -143,7 +143,7 @@ onMounted(async () => {
           @click="router.push(`/online-playlist/${item.id}`)"
         >
           <div class="img-wrap">
-            <MobileCover :src="item.coverImgUrl" radius="0" />
+            <MobileCover :src="item.coverImgUrl" :size="112" radius="0" />
             <span v-if="item.playCount" class="img-badge">
               <i class="mgc_play_line"></i>{{ formatPlayCount(item.playCount) }}
             </span>

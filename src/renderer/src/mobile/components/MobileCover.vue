@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { coverUrlFor } from '../utils/imageUrl'
 
 const props = withDefaults(
   defineProps<{
     src?: string
     radius?: string
     round?: boolean
+    /** 期望显示尺寸（CSS px），用于按需向网易云 CDN 请求合适分辨率的封面 */
+    size?: number
   }>(),
-  { src: '', radius: 'var(--mp-r-sm, 14px)', round: false }
+  { src: '', radius: 'var(--mp-r-sm, 14px)', round: false, size: 128 }
 )
+
+const displaySrc = computed(() => coverUrlFor(props.src, props.size))
 
 const failed = ref(false)
 watch(
@@ -25,7 +30,15 @@ watch(
     :class="{ 'is-round': round }"
     :style="round ? {} : { borderRadius: radius }"
   >
-    <img v-if="src && !failed" :src="src" loading="lazy" alt="" @error="failed = true" />
+    <img
+      v-if="displaySrc && !failed"
+      :src="displaySrc"
+      loading="lazy"
+      decoding="async"
+      draggable="false"
+      alt=""
+      @error="failed = true"
+    />
     <!-- 无封面占位：渐变底 + 音乐 SVG 图标 -->
     <div v-else class="mp-cover-fallback">
       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">

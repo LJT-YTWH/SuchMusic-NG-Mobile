@@ -8,6 +8,7 @@ import { fetchTopPlaylists, type TopPlaylistItem } from '../../../apis/netease/p
 import { mapNeteaseTrack, playSongs } from '../../helpers'
 import { useLandscape } from '../../composables/useLandscape'
 import { useAutoNaiveTheme } from '../../../themes/autoNaiveTheme'
+import { coverUrlFor, blurCoverUrl } from '../../utils/imageUrl'
 import defaultCover from '@renderer/assets/default-cover.png'
 
 /**
@@ -253,8 +254,9 @@ function onCoverError(event: Event): void {
           <div class="record-shell" :class="{ 'is-spinning': player.isPlaying }" aria-hidden="true">
             <div class="vinyl">
               <img
-                :src="dailyCover"
+                :src="coverUrlFor(dailyCover, 220)"
                 alt=""
+                decoding="async"
                 draggable="false"
                 @error="dailyCoverFailed = true"
               />
@@ -359,13 +361,22 @@ function onCoverError(event: Event): void {
               @click="openPlaylist(playlist.id)"
             >
               <img
-                :src="playlist.coverImgUrl || defaultCover"
+                :src="coverUrlFor(playlist.coverImgUrl || defaultCover, 200)"
                 :alt="`${playlist.name}歌单封面`"
                 loading="lazy"
+                decoding="async"
                 draggable="false"
                 @error="onCoverError"
               />
-              <span class="playlist-title"><span class="playlist-title-text">{{ playlist.name }}</span></span>
+              <span class="playlist-title">
+                <span
+                  class="playlist-title-bg"
+                  aria-hidden="true"
+                  :style="{ backgroundImage: `url(${blurCoverUrl(playlist.coverImgUrl || defaultCover)})` }"
+                ></span>
+                <span class="playlist-title-shade" aria-hidden="true"></span>
+                <span class="playlist-title-text">{{ playlist.name }}</span>
+              </span>
             </button>
           </template>
           <div v-else class="playlist-empty">歌单加载失败，下拉或稍后重试</div>
@@ -465,8 +476,8 @@ function onCoverError(event: Event): void {
 
 /* 浅色模式：每日推荐与热搜卡改为白色卡面，深色元素只保留黑胶唱片本身 */
 :global(html[data-theme='light'] .matte-grain) {
-  opacity: 0.035;
-  mix-blend-mode: multiply;
+  opacity: 0.04;
+  mix-blend-mode: normal;
 }
 
 :global(html[data-theme='light'] .daily-card::before) {
@@ -615,8 +626,8 @@ function onCoverError(event: Event): void {
   z-index: 8;
   inset: 0;
   border-radius: inherit;
-  opacity: 0.11;
-  mix-blend-mode: soft-light;
+  opacity: 0.055;
+  mix-blend-mode: normal;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.48'/%3E%3C/svg%3E");
   background-size: 180px 180px;
   pointer-events: none;
@@ -716,6 +727,7 @@ function onCoverError(event: Event): void {
 }
 
 .record-shell.is-spinning .vinyl {
+  will-change: transform;
   animation: demo-record-spin 18s linear infinite;
 }
 
@@ -987,6 +999,9 @@ function onCoverError(event: Event): void {
   aspect-ratio: 250 / 252;
   padding: 0;
   overflow: hidden;
+  /* 屏幕外歌单卡跳过渲染/解码，旋转与横向滚动时显著减少重栅格化范围 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 178px;
   border-radius: clamp(10px, 4.5cqw, 16px);
   background: #1c1d1f;
   color: #fff;
@@ -1033,8 +1048,7 @@ function onCoverError(event: Event): void {
   padding: 4.4cqw 3.5cqw 2.6cqw;
   overflow: hidden;
   color: var(--demo-playlist-title-color);
-  background: var(--demo-playlist-title-bg);
-  backdrop-filter: blur(17px);
+  background: transparent;
   font-size: 4.4cqw;
   font-weight: 480;
   line-height: 6.6cqw;
@@ -1042,7 +1056,26 @@ function onCoverError(event: Event): void {
   white-space: nowrap;
 }
 
+.playlist-title-bg {
+  position: absolute;
+  inset: -2px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+}
+
+.playlist-title-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--demo-playlist-title-bg);
+  pointer-events: none;
+}
+
 .playlist-title-text {
+  position: relative;
+  z-index: 2;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -1,4 +1,4 @@
-import { computed, watch, type ComputedRef } from 'vue'
+import { computed, ref, watch, type ComputedRef } from 'vue'
 import { useSettingsStore } from '../stores/settingsStore'
 import { applyTvMode } from '../mobile/tv/remoteControl'
 
@@ -38,8 +38,12 @@ export function detectLowEndDevice(): boolean {
   }
 }
 
+/** 当前是否处于省电轻量模式（响应式，供 Cover Flow/虚拟列表等组件降级使用） */
+export const perfLite = ref(false)
+
 function applyPerformanceMode(mode: PerformanceMode): void {
   const lite = mode === 'lite' || (mode === 'auto' && detectLowEndDevice())
+  perfLite.value = lite
   document.documentElement.dataset.perf = lite ? 'lite' : 'high'
   document.body.classList.toggle('perf-lite', lite)
 }

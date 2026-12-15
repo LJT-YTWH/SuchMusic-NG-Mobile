@@ -42,6 +42,7 @@ function mapSong(s: LocalSong): PlayerSong {
     artist: s.ar?.map((a) => a.name).join(' / ') || '本地音乐',
     album: s.al?.name || '',
     cover: s.picUrl || '',
+    thumb: s.thumb || '',
     durationMs: s.dt || 0,
     filePath: s.filePath,
     source: 'local',

@@ -83,7 +83,7 @@ const open = (id: number): void => {
           class="official-item mp-press"
           @click="open(item.id)"
         >
-          <MobileCover :src="item.coverImgUrl" class="official-cover" />
+          <MobileCover :src="item.coverImgUrl" :size="88" class="official-cover" />
           <div class="official-info">
             <div class="official-name">{{ item.name }}</div>
             <div class="official-freq">{{ item.updateFrequency || '每日更新' }}</div>
@@ -99,7 +99,7 @@ const open = (id: number): void => {
       <div class="mp-grid mp-rise" style="--mp-rise-delay: 0.2s">
         <div v-for="item in others" :key="item.id" class="mp-imgcard" @click="open(item.id)">
           <div class="img-wrap">
-            <MobileCover :src="item.coverImgUrl" radius="0" />
+            <MobileCover :src="item.coverImgUrl" :size="72" radius="0" />
             <span v-if="item.updateFrequency" class="img-badge img-badge-bl">{{ item.updateFrequency }}</span>
           </div>
           <div class="img-name">{{ item.name }}</div>

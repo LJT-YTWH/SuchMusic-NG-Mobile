@@ -6,6 +6,8 @@ export interface PlayerSong {
   title: string
   artist: string
   cover: string
+  /** 列表缩略图（可选，本地歌曲用 96px 小图降低列表解码内存） */
+  thumb?: string
   durationMs: number
   album?: string
   filePath?: string
@@ -244,6 +246,17 @@ export const usePlayerStore = defineStore('player', {
         console.error('Failed to save player state', e)
       }
     },
+    // 1.6.2：仅保存轻量进度，避免每 5 秒把整份歌单（可能上千首）JSON.stringify 后同步写入 localStorage
+    savePlayerPosition() {
+      try {
+        localStorage.setItem(
+          'player_state_position',
+          JSON.stringify({ songId: this.currentSong?.id ?? null, positionMs: this.positionMs })
+        )
+      } catch {
+        /* ignore */
+      }
+    },
     // 加载播放器状态
     loadPlayerState() {
       const stateStr = localStorage.getItem('player_state')
@@ -259,6 +272,22 @@ export const usePlayerStore = defineStore('player', {
           if (typeof state.currentIndex === 'number') this.currentIndex = state.currentIndex
           if (typeof state.volume === 'number') this.volume = state.volume
           if (typeof state.positionMs === 'number') this.positionMs = state.positionMs
+          // 优先使用独立保存的最近进度（与当前歌曲匹配时）
+          try {
+            const posRaw = localStorage.getItem('player_state_position')
+            if (posRaw) {
+              const pos = JSON.parse(posRaw)
+              if (
+                pos &&
+                String(pos.songId ?? '') === String(this.currentSong?.id ?? '') &&
+                typeof pos.positionMs === 'number'
+              ) {
+                this.positionMs = pos.positionMs
+              }
+            }
+          } catch {
+            /* ignore */
+          }
           
           this.shouldAutoPlay = false // 恢复状态时不自动播放
           this.isPlaying = false // 确保不处于播放状态

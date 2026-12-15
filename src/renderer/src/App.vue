@@ -80,7 +80,8 @@ watch(
       // 开始播放，启动定时保存
       if (saveInterval) clearInterval(saveInterval)
       saveInterval = setInterval(() => {
-        playerStore.savePlayerState()
+        // 只写一个几十字节的进度对象，不再每 5 秒序列化整份歌单
+        playerStore.savePlayerPosition()
       }, 5000)
     } else {
       // 停止播放，清除定时器并立即保存一次

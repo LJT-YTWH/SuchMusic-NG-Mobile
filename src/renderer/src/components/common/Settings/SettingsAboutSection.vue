@@ -49,7 +49,7 @@ try {
 
 // 应用名称与版本信息
 const appName = computed(() => 'Such Music')
-const appVersion = computed(() => '1.6.1')
+const appVersion = computed(() => '1.6.2')
 
 // 更新日志相关
 const showChangelog = ref(false)

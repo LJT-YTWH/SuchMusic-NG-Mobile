@@ -36,7 +36,7 @@ function onClick(event: MouseEvent): void {
       <i v-if="playing" class="mgc_volume_line"></i>
       <span v-else>{{ (index ?? 0) + 1 }}</span>
     </div>
-    <MobileCover v-if="showCover" :src="song.cover" class="row-cover" radius="14px" />
+    <MobileCover v-if="showCover" :src="(song as any).thumb || song.cover" :size="56" class="row-cover" radius="14px" />
     <div class="row-main">
       <div class="row-title">{{ song.title }}</div>
       <div class="row-sub">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { coverUrlFor } from '../utils/imageUrl'
 import { useRoute, useRouter } from 'vue-router'
 import { usePlayerStore } from '../../stores/playerStore'
 import { webAudioEngine } from '../../audio/audio-engine'
@@ -34,7 +35,7 @@ const activeKey = computed(() => {
   return (route.name as string) || 'home'
 })
 
-const cover = computed(() => player.currentSong?.cover || defaultCover)
+const cover = computed(() => coverUrlFor(player.currentSong?.cover || defaultCover, 96))
 const title = computed(() => player.currentSong?.title || '未在播放')
 const sub = computed(() => {
   const s = player.currentSong
@@ -42,7 +43,7 @@ const sub = computed(() => {
   return s.album ? `${s.artist} · ${s.album}` : s.artist || 'SuchMusic'
 })
 
-const coverUrl = computed(() => player.currentSong?.cover || defaultCover)
+const coverUrl = computed(() => coverUrlFor(player.currentSong?.cover || defaultCover, 64))
 
 // ==================== 弹出面板 ====================
 

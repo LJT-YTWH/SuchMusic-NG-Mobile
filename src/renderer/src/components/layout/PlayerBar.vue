@@ -293,7 +293,7 @@ const loadAndPlaySong = async (song: PlayerSong, forcePlay: boolean = false) => 
     if (exists) {
       // 尝试加载本地歌词（如果缺失）
       if (!song.lyrics) {
-        window.electron.ipcRenderer.invoke('local-music:get-meta', (song as any).filePath).then((meta: any) => {
+        window.electron.ipcRenderer.invoke('local-music:get-meta', (song as any).filePath, { coverAsFile: true }).then((meta: any) => {
           if (player.currentSong?.id !== song.id) return
           if (meta && meta.lyrics) {
             player.setLyrics(meta.lyrics)

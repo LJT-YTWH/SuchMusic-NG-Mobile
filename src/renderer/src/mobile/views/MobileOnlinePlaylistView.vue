@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { blurCoverUrl, coverUrlFor } from '../utils/imageUrl'
 import { useRoute, useRouter } from 'vue-router'
 import { NSpin } from 'naive-ui'
 import {
@@ -100,13 +101,13 @@ function onFlowSelect(_item: CoverFlowItem, index: number): void {
     <template v-else>
     <!-- 头部：封面全幅拉伸 + 毛玻璃模糊 -->
     <div class="header">
-      <img :src="detail?.coverImgUrl || defaultCover" class="header-bg" alt="" />
+      <img :src="blurCoverUrl(detail?.coverImgUrl || defaultCover)" class="header-bg" alt="" decoding="async" />
       <div class="header-mask"></div>
       <button class="back-btn" @click="router.back()">
         <i class="mgc_arrow_left_line"></i>
       </button>
       <div class="header-content">
-        <MobileCover :src="detail?.coverImgUrl" class="cover" radius="var(--mp-r-lg, 28px)" />
+        <MobileCover :src="detail?.coverImgUrl" :size="128" class="cover" radius="var(--mp-r-lg, 28px)" />
         <div class="meta">
           <div class="name">{{ detail?.name || '歌单' }}</div>
           <div class="sub">

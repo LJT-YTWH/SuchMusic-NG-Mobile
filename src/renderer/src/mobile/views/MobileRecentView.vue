@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, computed } from 'vue'
+import { Capacitor } from '@capacitor/core'
 import { NEmpty } from 'naive-ui'
 import { usePlayerStore, recordKind, type PlayerSong, type PlayRecord } from '../../stores/playerStore'
 import MobileSongRow from '../components/MobileSongRow.vue'
@@ -44,13 +45,35 @@ async function fillMissingCovers(): Promise<void> {
   await Promise.all(
     targets.map(async (song) => {
       try {
-        const result = (await ipc.invoke('local-music:get-meta', song.filePath)) as {
+        const result = (await ipc.invoke('local-music:get-meta', song.filePath, {
+          coverAsFile: true,
+          skipLyrics: true
+        })) as {
           cover?: { mimeType: string; base64: string }
+          coverFile?: string
+          coverThumbFile?: string
         }
-        if (result?.cover?.base64) {
-          const url = `data:${result.cover.mimeType || 'image/jpeg'};base64,${result.cover.base64}`
+        let url = ''
+        if (result?.coverFile) {
+          try {
+            url = Capacitor.convertFileSrc(result.coverFile)
+          } catch {
+            url = ''
+          }
+        }
+        if (!url && result?.cover?.base64) {
+          url = `data:${result.cover.mimeType || 'image/jpeg'};base64,${result.cover.base64}`
+        }
+        if (url) {
           coverCache.set(String(song.id), url)
           song.cover = url
+          if (result?.coverThumbFile) {
+            try {
+              song.thumb = Capacitor.convertFileSrc(result.coverThumbFile)
+            } catch {
+              /* ignore */
+            }
+          }
         }
       } catch (e) {
         console.error('读取本地音乐封面失败:', e)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { coverUrlFor } from '../utils/imageUrl'
 import { useRoute, useRouter } from 'vue-router'
 import { usePlayerStore } from '../../stores/playerStore'
 import { webAudioEngine } from '../../audio/audio-engine'
@@ -137,7 +138,7 @@ onBeforeUnmount(() => {
 
 // ==================== 当前播放 ====================
 
-const coverUrl = computed(() => player.currentSong?.cover || defaultCover)
+const coverUrl = computed(() => coverUrlFor(player.currentSong?.cover || defaultCover, 64))
 const title = computed(() => player.currentSong?.title || '未在播放')
 const artist = computed(() => {
   const s = player.currentSong
@@ -191,7 +192,7 @@ function openPlayerPage(): void {
       aria-label="打开音乐控制"
       @click="toggleDrawer"
     >
-      <MobileCover :src="coverUrl" round class="lsd-cover-art" />
+      <MobileCover :src="coverUrl" :size="56" round class="lsd-cover-art" />
       <DockProgressRing :size="ringSize" />
     </button>
   </div>

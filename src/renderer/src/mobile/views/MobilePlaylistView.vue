@@ -484,7 +484,7 @@ onBeforeUnmount(() => {
         <div v-else-if="neteasePlaylists.length" class="netease-list mp-rise" style="--mp-rise-delay: 0.1s">
           <div v-for="item in neteasePlaylists" :key="item.id" class="wy-row">
             <div class="wy-cover" @click="router.push(`/online-playlist/${item.id}`)">
-              <MobileCover :src="item.cover" radius="0" />
+              <MobileCover :src="item.cover" :size="96" radius="0" />
             </div>
             <div class="wy-main" @click="router.push(`/online-playlist/${item.id}`)">
               <div class="wy-name">{{ item.name }}</div>
@@ -524,7 +524,7 @@ onBeforeUnmount(() => {
         >
           <div class="pl-cover-wrap" :class="{ favorite: pl.id === 'favorite' }">
             <AppIcon v-if="pl.id === 'favorite'" name="heart" :size="25" class="fav-icon" />
-            <MobileCover v-else :src="coverOf(pl)" radius="0" />
+            <MobileCover v-else :src="coverOf(pl)" :size="96" radius="0" />
           </div>
           <div class="pl-main">
             <div class="pl-name">{{ pl.name }}</div>

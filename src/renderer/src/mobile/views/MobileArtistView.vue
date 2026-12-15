@@ -140,7 +140,7 @@ watch(
       <template v-else>
         <div v-if="albums.length" class="album-grid">
           <div v-for="a in albums" :key="a.id" class="album-card" @click="openAlbum(a)">
-            <MobileCover :src="a.cover" class="album-cover" />
+            <MobileCover :src="a.cover" :size="96" class="album-cover" />
             <div class="album-name">{{ a.name }}</div>
             <div class="album-sub">
               {{ a.size ? `${a.size} 首` : '' }}

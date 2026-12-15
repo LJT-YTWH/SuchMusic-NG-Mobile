@@ -19,6 +19,8 @@ defineProps<{
   words?: LyricWord[]
   active?: boolean
   showTranslation?: boolean
+  /** 仅当用户开启“非当前行模糊”时才加 filter；默认无 filter 属性，避免每行单独光栅化滤镜层 */
+  blurInactive?: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'seek'): void }>()
@@ -29,13 +31,13 @@ function onClick(): void {
 </script>
 
 <template>
-  <div class="lyric-line" :class="{ active }" @click="onClick">
+  <div class="lyric-line" :class="{ active, 'is-blurred': blurInactive && !active }" @click="onClick">
     <div class="lyric-text">
       <template v-if="words && words.length">
         <template v-for="(w, wi) in words" :key="`${wi}-${w.start}`"
           ><span class="lyric-word"
             ><span class="lw-base">{{ w.text }}</span
-            ><span class="lw-fill" aria-hidden="true">{{ w.text }}</span></span
+            ><span v-if="active" class="lw-fill" aria-hidden="true">{{ w.text }}</span></span
           >&#8203;</template
         >
       </template>
@@ -49,11 +51,15 @@ function onClick(): void {
 .lyric-line {
   padding: 11px 8px;
   opacity: var(--lyric-dim-opacity, 0.38);
-  filter: blur(var(--lyric-blur, 0px));
+  transition: opacity 0.35s ease;
+  transform-origin: left center;
+}
+
+.lyric-line.is-blurred {
+  filter: blur(2px);
   transition:
     opacity 0.35s ease,
     filter 0.35s ease;
-  transform-origin: left center;
 }
 
 .lyric-line.active {

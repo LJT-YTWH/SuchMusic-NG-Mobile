@@ -31,7 +31,11 @@ const invokeHandlers: Record<string, (...args: unknown[]) => Promise<unknown>> =
 
   // ---- 本地音乐 ----
   'local-music:scan': async (dirs) => localMusic.scanLocalMusic(dirs as string[] | undefined),
-  'local-music:get-meta': async (filePath) => localMusic.getLocalMeta(String(filePath)),
+  'local-music:get-meta': async (filePath, options) =>
+    localMusic.getLocalMeta(
+      String(filePath),
+      (options || undefined) as { coverAsFile?: boolean; skipLyrics?: boolean } | undefined
+    ),
   'local-music:write-meta': async (filePath, tags) =>
     localMusic.writeLocalMeta(String(filePath), tags as never),
   'local-music:choose-scan-dirs': async () => localMusic.chooseScanDirs(),

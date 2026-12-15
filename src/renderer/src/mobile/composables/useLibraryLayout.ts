@@ -1,4 +1,5 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { perfLite } from '../../ui/useUiSkin'
 
 /** 横屏曲库浏览方式：传统列表 / Cover Flow */
 export type LibraryLayoutMode = 'list' | 'coverflow'
@@ -47,7 +48,9 @@ function toggleMode(): void {
 }
 
 /** 是否在横屏 + Cover Flow 模式下展示 3D 封面流 */
-const useCoverFlowNow = computed(() => isLandscape.value && isCoverFlow.value)
+const useCoverFlowNow = computed(
+  () => isLandscape.value && isCoverFlow.value && !perfLite.value
+)
 
 export interface LibraryLayoutApi {
   mode: Ref<LibraryLayoutMode>

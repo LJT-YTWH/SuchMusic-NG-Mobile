@@ -9,6 +9,8 @@ export interface NativeLocalTrack {
   artist: string
   album: string
   durationMs?: number
+  size?: number
+  modified?: number
 }
 
 export interface SuchLocalMusicPlugin {
@@ -25,7 +27,7 @@ export interface SuchLocalMusicPlugin {
     paths: string[]
   }): Promise<{ deletedCount: number; failedCount: number }>
   fsExists(options: { path: string }): Promise<{ exists: boolean }>
-  getMeta(options: { path: string }): Promise<{
+  getMeta(options: { path: string; coverAsFile?: boolean }): Promise<{
     title?: string
     artist?: string
     album?: string
@@ -33,6 +35,8 @@ export interface SuchLocalMusicPlugin {
     bitrate?: number
     coverBase64?: string
     coverMime?: string
+    coverFile?: string
+    coverThumbFile?: string
   }>
   pickTextFiles(): Promise<{
     canceled: boolean

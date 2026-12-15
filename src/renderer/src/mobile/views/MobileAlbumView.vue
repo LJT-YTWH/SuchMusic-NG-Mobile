@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { coverUrlFor } from '../utils/imageUrl'
 import { useRoute, useRouter } from 'vue-router'
 import { NSpin, NEmpty, useMessage } from 'naive-ui'
 import { fetchAlbumDetail, type WyAlbumDetail } from '../../apis/netease'
@@ -70,7 +71,7 @@ watch(
 
     <template v-else-if="album">
       <div class="album-hero">
-        <img v-if="album.cover" :src="album.cover" class="album-cover" alt="" />
+        <img v-if="album.cover" :src="coverUrlFor(album.cover, 160)" class="album-cover" alt="" loading="lazy" decoding="async" />
         <div v-else class="album-cover placeholder"><AppIcon name="album" :size="46" /></div>
         <div class="album-info">
           <div class="album-eyebrow">ALBUM</div>

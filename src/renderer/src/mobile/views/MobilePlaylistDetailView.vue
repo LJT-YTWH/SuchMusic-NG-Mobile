@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { blurCoverUrl, coverUrlFor } from '../utils/imageUrl'
 import { useRoute, useRouter } from 'vue-router'
 import { NEmpty, useMessage } from 'naive-ui'
 import { usePlaylistStore, type PlaylistTrack } from '../../stores/playlistStore'
@@ -222,7 +223,7 @@ function onFlowSelect(_item: CoverFlowItem, index: number): void {
       <template v-else>
       <!-- 头部：封面全幅拉伸 + 毛玻璃模糊（与歌单广场详情一致） -->
       <div class="header">
-        <img :src="bgCover" class="header-bg" alt="" />
+        <img :src="blurCoverUrl(bgCover)" class="header-bg" alt="" decoding="async" />
         <div class="header-mask"></div>
         <button class="back-btn" @click="router.back()">
           <i class="mgc_arrow_left_line"></i>
@@ -231,7 +232,7 @@ function onFlowSelect(_item: CoverFlowItem, index: number): void {
           <i class="mgc_add_line"></i>
         </button>
         <div class="header-content">
-          <MobileCover :src="cover" class="cover" radius="var(--mp-r-lg, 28px)" />
+          <MobileCover :src="cover" :size="128" class="cover" radius="var(--mp-r-lg, 28px)" />
           <div class="meta">
             <div class="name">{{ playlist.name }}</div>
             <div class="sub">{{ playlist.tracks.length }} 首 · 本地歌单</div>
@@ -328,7 +329,7 @@ function onFlowSelect(_item: CoverFlowItem, index: number): void {
       </div>
       <div class="add-song-list">
         <div v-for="s in localSongs" :key="String(s.id)" class="add-song-row" @click="addSong(s)">
-          <MobileCover :src="s.cover" class="add-cover" radius="10px" />
+          <MobileCover :src="s.cover" :size="56" class="add-cover" radius="10px" />
           <div class="add-main">
             <div class="add-title">{{ s.title }}</div>
             <div class="add-sub">{{ s.artist }}</div>

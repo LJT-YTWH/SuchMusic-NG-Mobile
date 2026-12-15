@@ -32,6 +32,8 @@ export async function scanLocalMusic(scanDirs?: string[]): Promise<{
     al: { name: string }
     dt?: number
     quality: string
+    size?: number
+    modified?: number
   }>
 }> {
   // 确保存储权限
@@ -57,7 +59,9 @@ export async function scanLocalMusic(scanDirs?: string[]): Promise<{
       ar: [{ name: t.artist || '本地音乐' }],
       al: { name: t.album || '本地音乐' },
       dt: t.durationMs,
-      quality: 'Standard'
+      quality: 'Standard',
+      size: t.size,
+      modified: t.modified
     }))
   }
 }
@@ -87,11 +91,16 @@ export async function deleteLocalFiles(filePaths: string[]): Promise<{
 
 // ==================== local-music:get-meta（原生实现，避免 WebView OOM） ====================
 
-export async function getLocalMeta(filePath: string): Promise<{
+export async function getLocalMeta(
+  filePath: string,
+  options?: { coverAsFile?: boolean; skipLyrics?: boolean; lyricsOnly?: boolean }
+): Promise<{
   durationMs?: number
   bitrate?: number
   sampleRate?: number
   cover?: { mimeType: string; base64: string }
+  coverFile?: string
+  coverThumbFile?: string
   title?: string
   artists?: string[]
   album?: string
@@ -99,14 +108,26 @@ export async function getLocalMeta(filePath: string): Promise<{
   year?: number
 }> {
   try {
-    // 原生 MediaMetadataRetriever 提取（不占用 WebView 内存）
-    const meta = await SuchLocalMusic.getMeta({ path: filePath })
+    // 播放时按需读取同名 .lrc（扫描阶段跳过歌词读取以加速，播放页懒加载）
+    if (options?.lyricsOnly) {
+      const lrcOnlyPath = filePath.substring(0, filePath.lastIndexOf('.')) + '.lrc'
+      const lrcOnly = await readTextFile(lrcOnlyPath)
+      return { lyrics: lrcOnly || undefined }
+    }
 
-    // 尝试读取同名 .lrc 歌词文件
+    // 原生 MediaMetadataRetriever 提取（不占用 WebView 内存）
+    const meta = await SuchLocalMusic.getMeta({
+      path: filePath,
+      coverAsFile: !!options?.coverAsFile
+    })
+
+    // 尝试读取同名 .lrc 歌词文件（扫描阶段可跳过，播放时按需读取）
     let lyrics: string | undefined
-    const lrcPath = filePath.substring(0, filePath.lastIndexOf('.')) + '.lrc'
-    const lrcContent = await readTextFile(lrcPath)
-    if (lrcContent) lyrics = lrcContent
+    if (!options?.skipLyrics) {
+      const lrcPath = filePath.substring(0, filePath.lastIndexOf('.')) + '.lrc'
+      const lrcContent = await readTextFile(lrcPath)
+      if (lrcContent) lyrics = lrcContent
+    }
 
     return {
       durationMs: meta.durationMs,
@@ -114,6 +135,8 @@ export async function getLocalMeta(filePath: string): Promise<{
       cover: meta.coverBase64
         ? { mimeType: meta.coverMime || 'image/jpeg', base64: meta.coverBase64 }
         : undefined,
+      coverFile: meta.coverFile,
+      coverThumbFile: meta.coverThumbFile,
       title: meta.title,
       artists: meta.artist ? [meta.artist] : undefined,
       album: meta.album,

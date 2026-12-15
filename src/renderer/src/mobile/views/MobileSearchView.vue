@@ -373,7 +373,7 @@ watch(
               class="pl-row"
               @click="openPlaylist(pl)"
             >
-              <MobileCover :src="pl.cover" class="pl-cover" />
+              <MobileCover :src="pl.cover" :size="72" class="pl-cover" />
               <div class="pl-main">
                 <div class="pl-name">{{ pl.name }}</div>
                 <div class="pl-sub">

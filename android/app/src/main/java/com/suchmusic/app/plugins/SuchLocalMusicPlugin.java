@@ -66,17 +66,37 @@ public class SuchLocalMusicPlugin extends Plugin {
             if (pic != null && pic.length > 0) {
                 android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(pic, 0, pic.length);
                 if (bmp != null) {
-                    int max = 300;
-                    float scale = Math.min(1f, (float) max / Math.max(bmp.getWidth(), bmp.getHeight()));
-                    android.graphics.Bitmap scaled = scale < 1f
-                        ? android.graphics.Bitmap.createScaledBitmap(bmp,
-                            Math.max(1, Math.round(bmp.getWidth() * scale)),
-                            Math.max(1, Math.round(bmp.getHeight() * scale)), true)
-                        : bmp;
-                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
-                    ret.put("coverBase64", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
-                    ret.put("coverMime", "image/jpeg");
+                    boolean asFile = call.getBoolean("coverAsFile", false);
+                    if (asFile) {
+                        // 1.6.2：封面写入应用缓存文件，只回传短路径，避免 base64 在桥上来回拷贝并常驻 JS 堆/本地存储
+                        File coverDir = new File(getContext().getCacheDir(), "song_covers");
+                        if (!coverDir.exists()) coverDir.mkdirs();
+                        String key = Integer.toHexString(path.hashCode());
+                        File mainFile = new File(coverDir, key + ".jpg");
+                        File thumbFile = new File(coverDir, key + "_t.jpg");
+                        if (!mainFile.exists() || mainFile.length() == 0) {
+                            android.graphics.Bitmap scaled = scaleBitmap(bmp, 300);
+                            writeJpeg(scaled, mainFile);
+                            if (scaled != bmp) scaled.recycle();
+                        }
+                        if (!thumbFile.exists() || thumbFile.length() == 0) {
+                            android.graphics.Bitmap thumb = scaleBitmap(bmp, 96);
+                            writeJpeg(thumb, thumbFile);
+                            if (thumb != bmp) thumb.recycle();
+                        }
+                        if (mainFile.exists()) ret.put("coverFile", mainFile.getAbsolutePath());
+                        if (thumbFile.exists()) ret.put("coverThumbFile", thumbFile.getAbsolutePath());
+                        ret.put("coverMime", "image/jpeg");
+                    } else {
+                        int max = 300;
+                        android.graphics.Bitmap scaled = scaleBitmap(bmp, max);
+                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
+                        ret.put("coverBase64", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
+                        ret.put("coverMime", "image/jpeg");
+                        if (scaled != bmp) scaled.recycle();
+                    }
+                    bmp.recycle();
                 }
             }
         } catch (Exception ignored) {
@@ -87,6 +107,29 @@ public class SuchLocalMusicPlugin extends Plugin {
             } catch (Exception ignored) {}
         }
         call.resolve(ret);
+    }
+
+    private static android.graphics.Bitmap scaleBitmap(android.graphics.Bitmap bmp, int max) {
+        float scale = Math.min(1f, (float) max / Math.max(bmp.getWidth(), bmp.getHeight()));
+        if (scale < 1f) {
+            return android.graphics.Bitmap.createScaledBitmap(bmp,
+                Math.max(1, Math.round(bmp.getWidth() * scale)),
+                Math.max(1, Math.round(bmp.getHeight() * scale)), true);
+        }
+        return bmp;
+    }
+
+    private static void writeJpeg(android.graphics.Bitmap bmp, File outFile) {
+        java.io.FileOutputStream fos = null;
+        try {
+            fos = new java.io.FileOutputStream(outFile);
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, fos);
+        } catch (Exception ignored) {
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     @PluginMethod
@@ -255,6 +298,11 @@ public class SuchLocalMusicPlugin extends Plugin {
                         track.put("artist", artist);
                         track.put("album", album);
                         if (duration > 0) track.put("durationMs", duration);
+                        try {
+                            File trackFile = new File(path);
+                            track.put("size", trackFile.length());
+                            track.put("modified", trackFile.lastModified());
+                        } catch (Exception ignored) {}
                         tracks.put(track);
                     }
                 }
@@ -302,6 +350,10 @@ public class SuchLocalMusicPlugin extends Plugin {
             track.put("filePath", fullPath);
             track.put("artist", artist);
             track.put("album", album);
+            try {
+                track.put("size", f.length());
+                track.put("modified", f.lastModified());
+            } catch (Exception ignored) {}
             tracks.put(track);
         }
     }

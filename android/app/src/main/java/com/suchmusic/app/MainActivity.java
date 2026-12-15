@@ -32,6 +32,40 @@ public class MainActivity extends BridgeActivity {
      */
     private boolean isTelevision = false;
 
+    private int pendingInsetTop = -1;
+    private int pendingInsetRight = -1;
+    private int pendingInsetBottom = -1;
+    private int pendingInsetLeft = -1;
+    private int appliedInsetTop = -1;
+    private int appliedInsetRight = -1;
+    private int appliedInsetBottom = -1;
+    private int appliedInsetLeft = -1;
+    private boolean insetsInjected = false;
+    private final Runnable injectInsetsRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (pendingInsetTop == appliedInsetTop && pendingInsetRight == appliedInsetRight
+                    && pendingInsetBottom == appliedInsetBottom && pendingInsetLeft == appliedInsetLeft) {
+                return;
+            }
+            appliedInsetTop = pendingInsetTop;
+            appliedInsetRight = pendingInsetRight;
+            appliedInsetBottom = pendingInsetBottom;
+            appliedInsetLeft = pendingInsetLeft;
+            insetsInjected = true;
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView != null) {
+                String js = "try{var s=document.documentElement.style;"
+                        + "s.setProperty('--safe-area-inset-top','" + appliedInsetTop + "px');"
+                        + "s.setProperty('--safe-area-inset-right','" + appliedInsetRight + "px');"
+                        + "s.setProperty('--safe-area-inset-bottom','" + appliedInsetBottom + "px');"
+                        + "s.setProperty('--safe-area-inset-left','" + appliedInsetLeft + "px');"
+                        + "}catch(e){}";
+                webView.evaluateJavascript(js, null);
+            }
+        }
+    };
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // 注册自定义原生插件
@@ -74,15 +108,22 @@ public class MainActivity extends BridgeActivity {
             int right = (int) (bars.right / density);
             int bottom = (int) (bars.bottom / density);
             int left = (int) (bars.left / density);
-            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
-            if (webView != null) {
-                String js = "try{var s=document.documentElement.style;"
-                        + "s.setProperty('--safe-area-inset-top','" + top + "px');"
-                        + "s.setProperty('--safe-area-inset-right','" + right + "px');"
-                        + "s.setProperty('--safe-area-inset-bottom','" + bottom + "px');"
-                        + "s.setProperty('--safe-area-inset-left','" + left + "px');"
-                        + "}catch(e){}";
-                webView.evaluateJavascript(js, null);
+            // 1.6.2：值不变不重复注入；旋转时系统会连续派发多次中间态 insets，
+            // 合并到 90ms 后只写一次，避免整页多次全局样式重算（转屏卡顿的主要来源之一）
+            if (top == pendingInsetTop && right == pendingInsetRight
+                    && bottom == pendingInsetBottom && left == pendingInsetLeft) {
+                return insets;
+            }
+            pendingInsetTop = top;
+            pendingInsetRight = right;
+            pendingInsetBottom = bottom;
+            pendingInsetLeft = left;
+            View decor = getWindow().getDecorView();
+            decor.removeCallbacks(injectInsetsRunnable);
+            if (!insetsInjected) {
+                decor.post(injectInsetsRunnable);
+            } else {
+                decor.postDelayed(injectInsetsRunnable, 90);
             }
             return insets;
         });
