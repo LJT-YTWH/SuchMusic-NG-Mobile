@@ -106,6 +106,8 @@ export async function getLocalMeta(
   album?: string
   lyrics?: string
   year?: number
+  hasCover?: boolean
+  failed?: boolean
 }> {
   try {
     // 播放时按需读取同名 .lrc（扫描阶段跳过歌词读取以加速，播放页懒加载）
@@ -140,11 +142,23 @@ export async function getLocalMeta(
       title: meta.title,
       artists: meta.artist ? [meta.artist] : undefined,
       album: meta.album,
-      lyrics
+      lyrics,
+      hasCover: meta.hasCover,
+      failed: meta.failed
     }
   } catch (e) {
     console.error('get-meta failed:', filePath, e)
-    return {}
+    return { failed: true }
+  }
+}
+
+export async function localFilesExist(paths: string[]): Promise<boolean[]> {
+  if (!paths.length) return []
+  try {
+    const r = await SuchLocalMusic.filesExist({ paths })
+    return Array.isArray(r?.exists) ? r.exists : []
+  } catch {
+    return []
   }
 }
 

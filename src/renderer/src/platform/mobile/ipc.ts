@@ -34,8 +34,11 @@ const invokeHandlers: Record<string, (...args: unknown[]) => Promise<unknown>> =
   'local-music:get-meta': async (filePath, options) =>
     localMusic.getLocalMeta(
       String(filePath),
-      (options || undefined) as { coverAsFile?: boolean; skipLyrics?: boolean } | undefined
+      (options || undefined) as
+        | { coverAsFile?: boolean; skipLyrics?: boolean; lyricsOnly?: boolean }
+        | undefined
     ),
+  'local-music:files-exist': async (paths) => localMusic.localFilesExist(paths as string[]),
   'local-music:write-meta': async (filePath, tags) =>
     localMusic.writeLocalMeta(String(filePath), tags as never),
   'local-music:choose-scan-dirs': async () => localMusic.chooseScanDirs(),

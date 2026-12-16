@@ -27,6 +27,7 @@ export interface SuchLocalMusicPlugin {
     paths: string[]
   }): Promise<{ deletedCount: number; failedCount: number }>
   fsExists(options: { path: string }): Promise<{ exists: boolean }>
+  filesExist(options: { paths: string[] }): Promise<{ exists: boolean[] }>
   getMeta(options: { path: string; coverAsFile?: boolean }): Promise<{
     title?: string
     artist?: string
@@ -37,6 +38,8 @@ export interface SuchLocalMusicPlugin {
     coverMime?: string
     coverFile?: string
     coverThumbFile?: string
+    hasCover?: boolean
+    failed?: boolean
   }>
   pickTextFiles(): Promise<{
     canceled: boolean

@@ -48,6 +48,7 @@ public class SuchLocalMusicPlugin extends Plugin {
     public void getMeta(PluginCall call) {
         String path = call.getString("path");
         JSObject ret = new JSObject();
+        boolean failed = false;
         android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
         try {
             mmr.setDataSource(path);
@@ -66,26 +67,33 @@ public class SuchLocalMusicPlugin extends Plugin {
             if (pic != null && pic.length > 0) {
                 android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(pic, 0, pic.length);
                 if (bmp != null) {
+                    ret.put("hasCover", true);
                     boolean asFile = call.getBoolean("coverAsFile", false);
                     if (asFile) {
-                        // 1.6.2：封面写入应用缓存文件，只回传短路径，避免 base64 在桥上来回拷贝并常驻 JS 堆/本地存储
-                        File coverDir = new File(getContext().getCacheDir(), "song_covers");
+                        // 1.6.2 修复：封面写入 filesDir（应用数据目录），避免系统清缓存导致封面文件丢失
+                        File coverDir = new File(getContext().getFilesDir(), "song_covers");
                         if (!coverDir.exists()) coverDir.mkdirs();
                         String key = Integer.toHexString(path.hashCode());
                         File mainFile = new File(coverDir, key + ".jpg");
                         File thumbFile = new File(coverDir, key + "_t.jpg");
-                        if (!mainFile.exists() || mainFile.length() == 0) {
+                        File audioFile = new File(path);
+                        long audioMtime = audioFile.exists() ? audioFile.lastModified() : 0L;
+                        if (!mainFile.exists() || mainFile.length() == 0 || mainFile.lastModified() < audioMtime) {
                             android.graphics.Bitmap scaled = scaleBitmap(bmp, 300);
                             writeJpeg(scaled, mainFile);
                             if (scaled != bmp) scaled.recycle();
                         }
-                        if (!thumbFile.exists() || thumbFile.length() == 0) {
+                        if (!thumbFile.exists() || thumbFile.length() == 0 || thumbFile.lastModified() < audioMtime) {
                             android.graphics.Bitmap thumb = scaleBitmap(bmp, 96);
                             writeJpeg(thumb, thumbFile);
                             if (thumb != bmp) thumb.recycle();
                         }
-                        if (mainFile.exists()) ret.put("coverFile", mainFile.getAbsolutePath());
-                        if (thumbFile.exists()) ret.put("coverThumbFile", thumbFile.getAbsolutePath());
+                        if (mainFile.exists() && mainFile.length() > 0) {
+                            ret.put("coverFile", mainFile.getAbsolutePath());
+                        }
+                        if (thumbFile.exists() && thumbFile.length() > 0) {
+                            ret.put("coverThumbFile", thumbFile.getAbsolutePath());
+                        }
                         ret.put("coverMime", "image/jpeg");
                     } else {
                         int max = 300;
@@ -100,12 +108,32 @@ public class SuchLocalMusicPlugin extends Plugin {
                 }
             }
         } catch (Exception ignored) {
-            // 解析失败返回空对象
+            failed = true;
         } finally {
+            if (failed) ret.put("failed", true);
             try {
                 mmr.release();
             } catch (Exception ignored) {}
         }
+        call.resolve(ret);
+    }
+
+    /** 批量检查文件是否存在（用于校验元数据缓存里的封面文件，一次桥接调用完成） */
+    @PluginMethod
+    public void filesExist(PluginCall call) {
+        JSArray paths = call.getArray("paths");
+        JSArray exists = new JSArray();
+        if (paths != null) {
+            try {
+                List<?> list = paths.toList();
+                for (Object item : list) {
+                    String p = item == null ? null : String.valueOf(item);
+                    exists.put(p != null && !p.isEmpty() && new File(p).exists());
+                }
+            } catch (Exception ignored) {}
+        }
+        JSObject ret = new JSObject();
+        ret.put("exists", exists);
         call.resolve(ret);
     }
 

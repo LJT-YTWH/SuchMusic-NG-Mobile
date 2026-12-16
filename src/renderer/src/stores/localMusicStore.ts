@@ -45,10 +45,12 @@ interface LocalMusicState {
   fillingMeta: boolean
 }
 
-const META_CACHE_KEY = 'such.local-meta-cache.v1'
+const META_CACHE_KEY = 'such.local-meta-cache.v2'
 
 function loadMetaCache(): Record<string, LocalMetaCacheEntry> {
   try {
+    // 清理 1.6.2 初版可能已失效的封面缓存条目（封面文件曾放在会被系统清理的 cacheDir）
+    localStorage.removeItem('such.local-meta-cache.v1')
     const raw = localStorage.getItem(META_CACHE_KEY)
     if (!raw) return {}
     const parsed = JSON.parse(raw)
@@ -90,8 +92,12 @@ function localFileUrl(filePath: string): string {
   return ''
 }
 
-/** 把缓存条目写回歌曲对象（扫描时同步应用，一次赋值只触发一次渲染） */
-function applyCacheEntry(song: LocalSong, entry: LocalMetaCacheEntry): void {
+/** 把缓存条目写回歌曲对象（扫描时应用，一次赋值只触发一次渲染） */
+function applyCacheEntry(
+  song: LocalSong,
+  entry: LocalMetaCacheEntry,
+  opts: { thumbAvailable?: boolean } = {}
+): void {
   if (entry.name) song.name = entry.name
   if (entry.artists && entry.artists.length) song.ar = entry.artists.map((name) => ({ name }))
   if (entry.album) {
@@ -101,13 +107,17 @@ function applyCacheEntry(song: LocalSong, entry: LocalMetaCacheEntry): void {
   if (typeof entry.bitrate === 'number' && entry.bitrate > 0) song.bitrate = entry.bitrate
   if (typeof entry.sampleRate === 'number' && entry.sampleRate > 0) song.sampleRate = entry.sampleRate
   if (entry.quality) song.quality = entry.quality
+  let mainUrl = ''
   if (entry.coverFile) {
-    const url = localFileUrl(entry.coverFile)
-    if (url) song.picUrl = url
+    mainUrl = localFileUrl(entry.coverFile)
+    if (mainUrl) song.picUrl = mainUrl
   }
-  if (entry.coverThumbFile) {
+  if (entry.coverThumbFile && opts.thumbAvailable !== false) {
     const url = localFileUrl(entry.coverThumbFile)
     if (url) song.thumb = url
+  } else if (mainUrl) {
+    // 缩略图文件丢失时用主封面兜底，列表仍然有封面可显示
+    song.thumb = mainUrl
   }
   song.metaDone = true
 }
@@ -151,7 +161,7 @@ export const useLocalMusicStore = defineStore('localMusic', {
         scanFileInfo.clear()
         const list: LocalSong[] = result.tracks.map((t) => {
           scanFileInfo.set(t.filePath, { size: t.size, modified: t.modified })
-          const song: LocalSong = {
+          return {
             id: t.id,
             name: t.name,
             ar: t.ar,
@@ -160,20 +170,90 @@ export const useLocalMusicStore = defineStore('localMusic', {
             dt: t.dt,
             quality: t.quality ?? 'Standard'
           }
-          // 1.6.2：优先复用磁盘元数据/封面缓存，老用户二次启动不再重复跑 1000+ 次原生解码
-          const entry = metaCache[t.filePath]
-          if (
-            entry &&
-            typeof t.modified === 'number' &&
-            entry.size === t.size &&
-            entry.mtime === t.modified
-          ) {
-            applyCacheEntry(song, entry)
-          }
-          return song
         })
 
+        // 1.6.2：复用元数据缓存前，批量校验封面文件是否仍存在；
+        // 文件丢失（例如被系统清理缓存）或校验失败时不标记 metaDone，交给 fillMeta 重新解析。
+        const pendingCache: Array<{
+          song: LocalSong
+          entry: LocalMetaCacheEntry
+          mainPath?: string
+          thumbPath?: string
+        }> = []
+        result.tracks.forEach((t, i) => {
+          const entry = metaCache[t.filePath]
+          if (
+            !entry ||
+            typeof t.modified !== 'number' ||
+            entry.size !== t.size ||
+            entry.mtime !== t.modified
+          ) {
+            return
+          }
+          const song = list[i]
+          if (!entry.coverFile) {
+            // 合法的“无内嵌封面”缓存直接复用
+            applyCacheEntry(song, entry)
+            return
+          }
+          pendingCache.push({
+            song,
+            entry,
+            mainPath: entry.coverFile,
+            thumbPath: entry.coverThumbFile
+          })
+        })
+
+        if (pendingCache.length) {
+          if (!isNativeMobile) {
+            for (const item of pendingCache) {
+              delete metaCache[item.song.filePath as string]
+              schedulePersist()
+            }
+          } else {
+            const checkPaths: string[] = []
+            const indexMap: Array<{ mainIdx: number; thumbIdx: number }> = []
+            for (const item of pendingCache) {
+              const mainIdx = checkPaths.push(item.mainPath as string) - 1
+              const thumbIdx = item.thumbPath ? checkPaths.push(item.thumbPath) - 1 : -1
+              indexMap.push({ mainIdx, thumbIdx })
+            }
+            let exists: boolean[] = []
+            try {
+              // @ts-ignore
+              const r = (await window.electron.ipcRenderer.invoke(
+                'local-music:files-exist',
+                checkPaths
+              )) as { exists?: boolean[] }
+              exists = Array.isArray(r?.exists) ? r.exists : []
+            } catch {
+              exists = []
+            }
+            pendingCache.forEach((item, idx) => {
+              const map = indexMap[idx]
+              const mainOk = exists[map.mainIdx] === true
+              if (!mainOk) {
+                // 缓存里的封面文件已经不存在：删掉这条缓存，fillMeta 会重新走原生解析
+                delete metaCache[item.song.filePath as string]
+                schedulePersist()
+                return
+              }
+              applyCacheEntry(item.song, item.entry, {
+                thumbAvailable: map.thumbIdx >= 0 && exists[map.thumbIdx] === true
+              })
+            })
+          }
+        }
+
         this.songs = list
+        // 扫描完成时同步当前歌曲封面（修复旧缓存里保存的失效封面地址）
+        const current = usePlayerStore().currentSong
+        if (current?.filePath) {
+          const matched = list.find((s) => s.filePath === current.filePath)
+          if (matched?.picUrl && current.cover !== matched.picUrl) {
+            usePlayerStore().setCover(matched.picUrl)
+          }
+        }
         void this.fillMeta()
       } catch (error) {
         console.error('扫描本地音乐失败', error)
@@ -202,6 +282,8 @@ export const useLocalMusicStore = defineStore('localMusic', {
           artists?: string[]
           album?: string
           lyrics?: string
+          hasCover?: boolean
+          failed?: boolean
         }
       ): void => {
         if (result.lyrics) {
@@ -224,7 +306,10 @@ export const useLocalMusicStore = defineStore('localMusic', {
         }
         if (coverUrl && !song.picUrl) {
           song.picUrl = coverUrl
-          if (playerStore.currentSong?.id === song.id && !playerStore.currentSong.cover) {
+          if (
+            playerStore.currentSong?.id === song.id &&
+            playerStore.currentSong.cover !== coverUrl
+          ) {
             playerStore.setCover(coverUrl)
           }
         }
@@ -261,10 +346,24 @@ export const useLocalMusicStore = defineStore('localMusic', {
         ) {
           song.quality = formatQuality(result.bitrate, result.sampleRate)
         }
+
+        const hasCoverData = !!coverUrl
+        const incompleteCover = result.hasCover === true && !hasCoverData
+        const hasUsefulMeta =
+          (typeof result.durationMs === 'number' && result.durationMs > 0) ||
+          !!result.title ||
+          !!result.album ||
+          (result.artists && result.artists.length > 0) ||
+          hasCoverData
+        if (result.failed || incompleteCover || !hasUsefulMeta) {
+          // 解析失败 / 封面文件没写成功：不要标记完成，也不要写死到缓存，下次扫描还会重试
+          song.metaDone = false
+          return
+        }
         song.metaDone = true
 
         // 写入持久化缓存（仅移动端有文件指纹与文件封面路径时缓存）
-        if (song.filePath) {
+        if (mobile && song.filePath) {
           const info = song.filePath ? scanFileInfo.get(song.filePath) : undefined
           if (info && typeof info.modified === 'number') {
             metaCache[song.filePath] = {
@@ -357,7 +456,7 @@ export const useLocalMusicStore = defineStore('localMusic', {
             queue(song, result || {})
           } catch (error) {
             console.error('读取歌曲 meta 失败', song.filePath, error)
-            queue(song, {})
+            queue(song, { failed: true })
           }
         })
 
