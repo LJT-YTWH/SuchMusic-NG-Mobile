@@ -4,7 +4,7 @@ import { NSpin, NEmpty, NSwitch, useMessage } from 'naive-ui'
 import { appDialog } from '../../ui/dialog/service'
 import { Filesystem, Encoding } from '@capacitor/filesystem'
 import { usePlayerStore } from '../../stores/playerStore'
-import { blurCoverUrl } from '../utils/imageUrl'
+import { playerBgCoverUrl } from '../utils/imageUrl'
 import { usePlaylistStore, type PlaylistTrack } from '../../stores/playlistStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { webAudioEngine } from '../../audio/audio-engine'
@@ -115,7 +115,7 @@ const close = (): void => {
 const song = computed(() => player.currentSong)
 const coverUrl = computed(() => song.value?.cover || defaultCover)
 // 背景只做大幅高斯模糊，用极小封面放大即可，省掉解码整张原图与显存
-const bgCoverUrl = computed(() => blurCoverUrl(coverUrl.value))
+const bgCoverUrl = computed(() => playerBgCoverUrl(coverUrl.value))
 
 // ==================== 播放控制 ====================
 

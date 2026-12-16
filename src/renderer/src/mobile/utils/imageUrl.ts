@@ -68,3 +68,14 @@ export function blurCoverUrl(url: string | undefined | null): string {
   if (!src || !NETEASE_IMG_RE.test(src)) return src
   return setNeteaseParam(src, isPerfLiteNow() ? 32 : 64)
 }
+
+/**
+ * 播放页背景专用封面：省电轻量模式保留 256px 源图 + CSS 一次性高斯模糊。
+ * 32px 小图直接铺满并关掉 filter 会放大成色块，观感很差；
+ * 256px 只比小图多几十 KB 解码/显存，但配合静态合成层缓存的 blur，观感与毛玻璃一致。
+ */
+export function playerBgCoverUrl(url: string | undefined | null): string {
+  const src = url || ''
+  if (!src || !NETEASE_IMG_RE.test(src)) return src
+  return setNeteaseParam(src, isPerfLiteNow() ? 256 : 64)
+}

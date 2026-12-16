@@ -56,10 +56,16 @@ html[data-perf='lite'] body.is-mobile .playlist-card > img {
 html[data-perf='lite'] body.is-mobile .card:active {
   transform: none !important;
 }
-html[data-perf='lite'] body.is-mobile .bg-cover,
 html[data-perf='lite'] body.is-mobile .header-bg {
   filter: none !important;
   -webkit-filter: none !important;
+}
+/* 省电轻量播放页：保留真正的毛玻璃观感。
+   不再直接去掉 filter（否则 32px 小图铺满会变成糊块）；
+   用 256px 源图 + 较小半径的高斯模糊，图层静态缓存，仅切歌时栅格化一次。 */
+html[data-perf='lite'] body.is-mobile .bg-cover {
+  filter: blur(32px) saturate(1.5) brightness(0.72) !important;
+  -webkit-filter: blur(32px) saturate(1.5) brightness(0.72) !important;
 }
 html[data-perf='lite'] body.is-mobile .lyric-line.is-blurred {
   filter: none !important;
