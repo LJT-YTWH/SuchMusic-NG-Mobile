@@ -65,9 +65,10 @@
 
 ## 📲 下载安装
 
-前往 [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobile/releases) 下载最新 APK：
+前往 [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobile/releases/tag/v1.6.2) 下载最新 APK，或直接下载仓库内文件：
 
-- 最新：`SuchMusic-1.5.3-android.apk`（versionName 1.5.3 / versionCode 9）
+- 最新：`SuchMusic社区版-1.6.2.APK`（versionName 1.6.2 / versionCode 15）
+- 仓库文件：[SuchMusic社区版-1.6.2.APK](./SuchMusic%E7%A4%BE%E5%8C%BA%E7%89%88-1.6.2.APK)
 - 系统要求：Android 7.0（API 24）及以上；支持 Android TV / Google TV / 电视盒子（遥控器操作）
 - 使用同一个社区版签名，可直接覆盖安装旧版本；签名不一致时会安装失败
 
@@ -83,7 +84,8 @@
 
 | 版本 | 说明 |
 | --- | --- |
-| **v1.5.3** | 超大屏横屏下左侧导航坞纵向居中；**安卓电视遥控器适配**（方向键空间导航、OK / 返回、媒体键、电视档界面、TV 桌面入口与横幅）；「播放页歌词展示」升级为「播放页界面设置」，新增歌名 / 歌手字号，歌词字号上限 32 → 72px |
+| **v1.6.2** | 性能与内存全面优化（正常模式效果保持不变）；省电轻量模式更流畅、更省电，播放页恢复毛玻璃观感；修复本地音乐封面缓存失效后不再解析的问题 |
+| v1.5.3 | 超大屏横屏下左侧导航坞纵向居中；**安卓电视遥控器适配**（方向键空间导航、OK / 返回、媒体键、电视档界面、TV 桌面入口与横幅）；「播放页歌词展示」升级为「播放页界面设置」，新增歌名 / 歌手字号，歌词字号上限 32 → 72px |
 | v1.5.2 | 1.5 系列前三版合并发布：底栏胶囊 UI、横屏 Cover Flow、AI 歌词翻译、歌曲下载、浅色模式适配、横屏界面重做（1.5.0 / 1.5.1 的改动一并包含；1.4.0 未单独发布，内容也已并入本版本） |
 | v1.3.1 | 本地歌单增强、横屏抽屉修复、逐字歌词生成时机修复、通知栏封面 |
 | v1.3 | 首个安卓社区版：移动端移植 + 逐字歌词 |
@@ -251,9 +253,10 @@ it adds:
 
 ## 📲 Download & Install
 
-Get the latest APK from [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobile/releases):
+Get the latest APK from [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobile/releases/tag/v1.6.2), or download it directly from the repository:
 
-- Latest: `SuchMusic-1.5.3-android.apk` (versionName 1.5.3 / versionCode 9)
+- Latest: `SuchMusic社区版-1.6.2.APK` (versionName 1.6.2 / versionCode 15)
+- Repository file: [SuchMusic社区版-1.6.2.APK](./SuchMusic%E7%A4%BE%E5%8C%BA%E7%89%88-1.6.2.APK)
 - Requires Android 7.0 (API 24) or above; Android TV / Google TV / TV boxes are supported
   (remote-control driven)
 - Signed with the same community key, so it installs over older versions directly; a different
@@ -275,7 +278,8 @@ Get the latest APK from [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobi
 
 | Version | Summary |
 | --- | --- |
-| **v1.5.3** | Vertically centered landscape dock on large screens; **Android TV remote support** (D-pad spatial navigation, OK / Back, media keys, TV-sized UI, Leanback entry & banner); "Player page lyric display" upgraded to "Player page appearance" with song-title / artist font sizes and lyric font size cap raised from 32 to 72 px |
+| **v1.6.2** | Comprehensive performance and memory optimizations (normal mode visuals unchanged); smoother, more power-efficient Battery Saver with restored frosted-glass player background; fixed local music covers not re-parsing after cache invalidation |
+| v1.5.3 | Vertically centered landscape dock on large screens; **Android TV remote support** (D-pad spatial navigation, OK / Back, media keys, TV-sized UI, Leanback entry & banner); "Player page lyric display" upgraded to "Player page appearance" with song-title / artist font sizes and lyric font size cap raised from 32 to 72 px |
 | v1.5.2 | First three 1.5.x releases combined: dock capsule UI, landscape Cover Flow, AI lyric translation, song export, light theme support, landscape UI overhaul (includes 1.5.0 / 1.5.1; 1.4.0 was never released separately — its changes are included too) |
 | v1.3.1 | Local playlist improvements, landscape drawer fixes, karaoke generation timing fix, notification cover art |
 | v1.3 | First Android community edition: mobile port + karaoke lyrics |
