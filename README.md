@@ -67,7 +67,7 @@
 
 前往 [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobile/releases/tag/v1.6.2) 下载最新 APK，或直接下载仓库内文件：
 
-- 最新：`SuchMusic社区版-1.6.2.APK`（versionName 1.6.2 / versionCode 15）
+- 最新发布：`SuchMusic-1.6.2-android.apk`（versionName 1.6.2 / versionCode 15）
 - 仓库文件：[SuchMusic社区版-1.6.2.APK](./SuchMusic%E7%A4%BE%E5%8C%BA%E7%89%88-1.6.2.APK)
 - 系统要求：Android 7.0（API 24）及以上；支持 Android TV / Google TV / 电视盒子（遥控器操作）
 - 使用同一个社区版签名，可直接覆盖安装旧版本；签名不一致时会安装失败
@@ -255,7 +255,7 @@ it adds:
 
 Get the latest APK from [Releases](https://github.com/LJT-YTWH/SuchMusic-NG-Mobile/releases/tag/v1.6.2), or download it directly from the repository:
 
-- Latest: `SuchMusic社区版-1.6.2.APK` (versionName 1.6.2 / versionCode 15)
+- Latest release: `SuchMusic-1.6.2-android.apk` (versionName 1.6.2 / versionCode 15)
 - Repository file: [SuchMusic社区版-1.6.2.APK](./SuchMusic%E7%A4%BE%E5%8C%BA%E7%89%88-1.6.2.APK)
 - Requires Android 7.0 (API 24) or above; Android TV / Google TV / TV boxes are supported
   (remote-control driven)
